@@ -33,6 +33,16 @@ const assert=require('node:assert/strict');
  assert.equal(invoiceVisibleStatus(invoice).label,'En verificación');
  assert.match(invoicePayButton({id:'456',status:'Pendiente'}),/>Pagar</);
  runtime.paymentFocus.checking=false;
+ for(const state of ['PENDING','UNCONFIRMED']) {
+   runtime.paymentItems=[attempt(state,{can_resume:true})];
+   assert.match(invoicePayButton(invoice),/Retomar pago/);
+   assert.match(invoicePayButton(invoice),/data-action="payment-resume"/);
+   assert.match(invoicePayButton(invoice),new RegExp(`data-attempt="${id}"`));
+   assert.equal(invoiceVisibleStatus(invoice).label,'Pendiente');
+   assert.match(paymentStatusBanner(),/Se consultará el estado/);
+ }
+ runtime.paymentItems=[attempt('UNCONFIRMED',{can_resume:false})];
+ assert.equal(invoiceVisibleStatus(invoice).label,'En verificación');
  assert.match(invoicePayButton(invoice),/Consultar estado/);
  assert.match(paymentStatusBanner(),/Todavía no pudimos confirmar/);
  for(const state of ['REJECTED','CANCELLED']) {

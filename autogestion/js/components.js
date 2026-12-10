@@ -15,13 +15,17 @@ export function operationAlert(tone, title, description = '') {
 }
 const confirmedAttempt = item => runtime.mode === 'phantom' ? runtime.paymentItems.find(a => a.idt === item.id && a.state === 'CONFIRMED') : null;
 const activePaymentAttempt = item => runtime.mode === 'phantom' ? confirmedAttempt(item) || runtime.paymentItems.find(a => a.idt === item.id && !['CANCELLED','REJECTED'].includes(a.state)) || runtime.paymentItems.find(a => a.idt === item.id) : null;
+export const canResumePayment = attempt => ['PENDING', 'UNCONFIRMED'].includes(attempt?.state) && attempt.can_resume === true;
 function returnedPayment(item) {
   const focus = runtime.paymentFocus;
   if (!focus?.fromReturn || focus.serviceId !== String(runtime.selectedServiceId) || item.status === 'Pagada' || confirmedAttempt(item)) return null;
   return runtime.paymentItems.find(a => a.attempt_id === focus.attemptId && a.idt === item.id && !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(a.state));
 }
 export function invoiceVisibleStatus(item) {
-  if (returnedPayment(item)) return { label: 'En verificación', hint: 'No vuelvas a pagar esta factura.' };
+  const returned = returnedPayment(item);
+  if (returned && (runtime.paymentFocus.checking || !canResumePayment(returned))) {
+    return { label: 'En verificación', hint: 'No vuelvas a pagar esta factura.' };
+  }
   const attempt = confirmedAttempt(item);
   if (item.status === 'Pagada' || !attempt) return { label: item.status, hint: '' };
   if (attempt.accreditation_state === 'SETTLED') return { label: 'Pagada', hint: '' };
@@ -51,11 +55,14 @@ export function invoicePayButton(item, attrs = '') {
   const returned = returnedPayment(item);
   if (returned) {
     if (runtime.paymentFocus.checking) return '<button type="button" class="button" disabled aria-busy="true">Verificando pago…</button>';
+    if (canResumePayment(returned)) {
+      return button('Retomar pago', 'payment-resume', { iconName: 'external-link', attrs: `data-attempt="${escapeHTML(returned.attempt_id)}" ${attrs} ${runtime.paymentsEnabled ? '' : 'disabled'}` });
+    }
     return button('Consultar estado', 'payment-check', { attrs: `data-attempt="${escapeHTML(returned.attempt_id)}" ${attrs}` });
   }
   const real = runtime.mode === 'phantom';
   const active = activePaymentAttempt(item);
-  const resumable = ['PENDING', 'UNCONFIRMED'].includes(active?.state) && active.can_resume === true;
+  const resumable = canResumePayment(active);
   const renewable = ['CANCELLED', 'REJECTED'].includes(active?.state) && active.phantom_posting_state === 'NOT_POSTED';
   const openable = resumable || renewable;
   const checkable = active?.state === 'UNCONFIRMED' && !resumable;

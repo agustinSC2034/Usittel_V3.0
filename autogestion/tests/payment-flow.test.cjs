@@ -39,7 +39,9 @@ const assert=require('node:assert/strict');
    assert.match(invoicePayButton(invoice),/data-action="payment-resume"/);
    assert.match(invoicePayButton(invoice),new RegExp(`data-attempt="${id}"`));
    assert.equal(invoiceVisibleStatus(invoice).label,'Pendiente');
-   assert.match(paymentStatusBanner(),/Si ya pagaste, no vuelvas a pagar\./);
+   for(const view of [paymentStatusBanner(),paymentPanel()]) {
+     assert.match(view,/Si ya pagaste, no vuelvas a pagar\. El pago puede demorar en aparecer en tu estado de cuenta\./);
+   }
  }
  runtime.paymentItems=[attempt('UNCONFIRMED',{can_resume:false})];
  assert.equal(invoiceVisibleStatus(invoice).label,'En verificación');

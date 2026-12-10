@@ -19,7 +19,7 @@ function unlock(PaymentStore $store): void {$store->transaction(function(&$s,$sa
 function renewalSetup(): array {
     [, $store,, $dir]=setup();
     $gateway=new class implements SiroGateway {
-        public array $requests=[];public int $creates=0;public string $mode='cancel-first';
+        public array $requests=[];public int $creates=0;public string $mode='cancel-first';public ?array $otherOperation=null;
         public function create(array $request): array {
             $this->requests[]=$request;$hash=str_repeat(chr(97+$this->creates++),64);
             return ['Hash'=>$hash,'Url'=>siroCheckout($hash)];
@@ -27,12 +27,25 @@ function renewalSetup(): array {
         private function row(int $index): array {
             $fixture=new PaymentFixture();$fixture->scenario=$this->mode==='cancel-first'?($index===0?'cancelled':'pending'):$this->mode;
             $row=$fixture->row($this->requests[$index]);$row['Hash']=str_repeat(chr(97+$index),64);
-            $row['IdOperacion']=str_repeat((string)($index+1),8).'-1111-4111-8111-111111111111';return $row;
+            $row['IdOperacion']=str_repeat((string)($index+1),8).'-1111-4111-8111-111111111111';
+            if($index===0 && in_array($this->mode,['bin-rejected','unknown-error'],true)) {
+                $row['Estado']='ERROR';$row['FechaOperacion']=null;
+                $row['MensajeResultado']=$this->mode==='bin-rejected'?'Parametro no válido: bin':'Error de comunicación';
+            }
+            return $row;
         }
         public function consult(array $a): array {
             if($this->mode==='query-timeout') throw new Failure('SIRO_TIMEOUT');
             if($this->mode==='empty') return [];
-            return array_map(fn($i)=>$this->row($i),array_keys($this->requests));
+            $rows=array_map(fn($i)=>$this->row($i),array_keys($this->requests));
+            if($this->otherOperation!==null) {
+                $other=$this->row(0);
+                $other['Request']['nro_comprobante']=str_repeat('9',20);
+                $other['Request']['FechaExpiracion']=$this->otherOperation['expiry']??null;
+                unset($other['Hash']);
+                $rows[]=array_replace($other,$this->otherOperation['response']);
+            }
+            return $rows;
         }
         public function result(string $hash,string $id): array {
             if($this->mode==='result-timeout') throw new Failure('SIRO_TIMEOUT');
@@ -161,6 +174,32 @@ ok($renew->list(1)[1]['state']==='CANCELLED');
 $duplicate=$renew->open(1,$old['attempt_id'],fn()=>row());
 ok($duplicate['attempt_id']===$new['attempt_id'] && $renewGateway->creates===2);
 failure(fn()=>$renew->open(5,$old['attempt_id'],fn()=>row()),'PAYMENT_NOT_FOUND');
+// A verified BIN validation failure can be retried once an unstarted sibling expires.
+$localTime=new \DateTimeImmutable('now',new \DateTimeZone('America/Argentina/Buenos_Aires'));
+foreach([
+    ['GENERADA',false,'-16 minutes',null,true],
+    ['GENERADA',false,'-5 minutes',null,false],
+    ['GENERADA',false,'-16 minutes',$localTime->modify('+1 day')->format('Y-m-d\TH:i:s'),false],
+    ['REGISTRADA',false,'-16 minutes',null,false],
+    ['PROCESADA',true,'-16 minutes',null,false],
+] as [$otherState,$paid,$age,$expiry,$renewable]) {
+    [$bin,$binStore,$binGateway]=renewalSetup();
+    $first=$bin->create(1,'123',fn()=>row());
+    $binGateway->mode='bin-rejected';
+    $binGateway->otherOperation=['expiry'=>$expiry,'response'=>[
+        'Estado'=>$otherState,'PagoExitoso'=>$paid,'FechaRegistro'=>$localTime->modify($age)->format('Y-m-d\TH:i:s.v')
+    ]];
+    $status=$bin->reconcile(1,$first['attempt_id'],true);
+    ok($status['state']===($renewable?'REJECTED':'UNCONFIRMED') && !$status['can_resume'] && $binGateway->creates===1);
+    $opened=$bin->open(1,$first['attempt_id'],fn()=>row());
+    ok($binGateway->creates===($renewable?2:1));
+    ok(isset($opened['checkout_url'])===$renewable);
+    ok(($opened['attempt_id']!==$first['attempt_id'])===$renewable);
+}
+[$bin,,$binGateway]=renewalSetup();
+$first=$bin->create(1,'123',fn()=>row());$binGateway->mode='unknown-error';
+$opened=$bin->open(1,$first['attempt_id'],fn()=>row());
+ok($opened['state']==='UNCONFIRMED' && $opened['attempt_id']===$first['attempt_id'] && $binGateway->creates===1);
 foreach(['empty','query-timeout','malformed','amount-mismatch','result-timeout'] as $mode) {
     [$r,$s,$g,$d]=renewalSetup();$a=$r->create(1,'123',fn()=>row());$g->mode=$mode;
     $opened=$r->open(1,$a['attempt_id'],fn()=>row());

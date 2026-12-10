@@ -34,11 +34,34 @@ function paymentRequest(array $a,array $s): array {
         'Importe'=>$a['cents']/100,'URL_OK'=>$returnBase.'/api.php?'.$returnQuery.'&result=ok',
         'URL_ERROR'=>$returnBase.'/api.php?'.$returnQuery.'&result=error','IdReferenciaOperacion'=>$a['reference']];
 }
+function paymentBinRejected(array $row): bool {
+    $message=$row['MensajeResultado']??null;
+    return ($row['Estado']??null)==='ERROR' && ($row['PagoExitoso']??null)===false
+        && array_key_exists('FechaOperacion',$row) && $row['FechaOperacion']===null
+        && is_string($message) && preg_match('/^par[aá]metro no v[aá]lido: bin$/iuD',trim($message))===1;
+}
+function noCompetingSiroPayment(array $rows,array $attempt): bool {
+    foreach($rows as $row) {
+        $request=$row['Request'];
+        if(($request['nro_comprobante']??null)===$attempt['receipt']) continue;
+        if(($request['nro_cliente_empresa']??null)!==$attempt['cpe'] || ($row['PagoExitoso']??null)!==false
+            || !array_key_exists('FechaOperacion',$row) || $row['FechaOperacion']!==null) return false;
+        if(in_array($row['Estado']??null,['CANCELADA','RECHAZADA'],true) || paymentBinRejected($row)) continue;
+        // SIRO gives an unstarted checkout without a custom deadline 15 minutes.
+        $registered=$row['FechaRegistro']??null;
+        if(($row['Estado']??null)!=='GENERADA' || !array_key_exists('FechaExpiracion',$request)
+            || $request['FechaExpiracion']!==null || ($request['UsarVencimientosComprobante']??false)!==false
+            || !is_string($registered) || !preg_match('/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,7})?$/D',$registered,$date)) return false;
+        $created=\DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s',$date[1],new \DateTimeZone('America/Argentina/Buenos_Aires'));
+        if(!$created || $created->format('Y-m-d\TH:i:s')!==$date[1] || $created->getTimestamp()>=time()-900) return false;
+    }
+    return true;
+}
 function paymentPublic(array $a,bool $checkout=false): array {
     $posting=$a['posting_state']??'NOT_POSTED';
     // Reopening this exact SIRO hash is not a second creation. SIRO owns the
     // single-use checkout protection, including delayed/in-flight results.
-    $resumable=in_array($a['state'],['PENDING','UNCONFIRMED'],true) && $posting==='NOT_POSTED'
+    $resumable=in_array($a['state'],['PENDING','UNCONFIRMED'],true) && $posting==='NOT_POSTED' && ($a['check_reason']??null)!=='VERIFIED_BIN_BLOCKED'
         && is_string($a['hash']??null) && preg_match('/^[a-f0-9]{64}$/D',$a['hash'])===1;
     $r=['attempt_id'=>$a['attempt_id'],'idt'=>$a['idt'],'amount'=>$a['cents']/100,'state'=>$a['state'],
         'intent_created'=>$a['hash']!==null,'siro_payment_confirmed'=>$a['state']==='CONFIRMED','phantom_payment_posted'=>$posting==='POSTED',
@@ -187,14 +210,20 @@ final class Payments {
                 if(count($matches)>1) throw new Failure('PAYMENT_AMBIGUOUS');
                 if(count($matches)===1) {
                     $v=paymentResult($matches[0],$a,$this->s);
+                    $a['check_reason']='VERIFIED';
                     if($a['hash']!==null) {
                         $stage='RESULT';
-                        $verified=paymentResult($this->siro->result($a['hash'],$v['result_id']),$a,$this->s);
+                        $result=$this->siro->result($a['hash'],$v['result_id']);
+                        $verified=paymentResult($result,$a,$this->s);
                         if($verified['result_id']!==$v['result_id']) throw new Failure('PAYMENT_MISMATCH');
                         $v=$verified;
+                        if(paymentBinRejected($matches[0]) && paymentBinRejected($result)) {
+                            $safeToRetry=noCompetingSiroPayment($rows,$a);
+                            $v['state']=$safeToRetry?'REJECTED':'UNCONFIRMED';
+                            $a['check_reason']=$safeToRetry?'VERIFIED_BIN_REJECTED':'VERIFIED_BIN_BLOCKED';
+                        }
                     }
                     $a['state']=$v['state'];$a['result_id']=$v['result_id'];
-                    $a['check_reason']='VERIFIED';
                 } else {$a['state']='UNCONFIRMED';$a['check_reason']='CONSULT_NO_MATCH';} // Absence never authorizes a new intent.
             } catch(\Throwable $error) {
                 $a['state']='UNCONFIRMED';

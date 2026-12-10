@@ -11,7 +11,7 @@ final class SiroInspectionStore implements PaymentAttempts {
     public function transaction(callable $callback): mixed {return $callback($this->state,static function(): void {});}
     public function reason(string $id): string {
         $reason=$this->state['attempts'][$id]['check_reason']??'NOT_CHECKED';
-        return is_string($reason) && preg_match('/^(?:VERIFIED|CONSULT_NO_MATCH|NOT_CHECKED|(?:CONSULT|RESULT)_(?:SIRO_(?:FORMAT|TIMEOUT|NETWORK|HTTP|SESSION|DATE)|PAYMENT_(?:MISMATCH|AMBIGUOUS|AMOUNT)|UNEXPECTED))$/D',$reason)?$reason:'NOT_CHECKED';
+        return is_string($reason) && preg_match('/^(?:VERIFIED(?:_BIN_REJECTED|_BIN_BLOCKED)?|CONSULT_NO_MATCH|NOT_CHECKED|(?:CONSULT|RESULT)_(?:SIRO_(?:FORMAT|TIMEOUT|NETWORK|HTTP|SESSION|DATE)|PAYMENT_(?:MISMATCH|AMBIGUOUS|AMOUNT)|UNEXPECTED))$/D',$reason)?$reason:'NOT_CHECKED';
     }
 }
 function siroInspectionReport(array $snapshot,SiroGateway $gateway,array $settings,int $ida,string $id): array {

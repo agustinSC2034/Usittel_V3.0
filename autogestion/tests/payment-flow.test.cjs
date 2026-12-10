@@ -39,7 +39,7 @@ const assert=require('node:assert/strict');
    assert.match(invoicePayButton(invoice),/data-action="payment-resume"/);
    assert.match(invoicePayButton(invoice),new RegExp(`data-attempt="${id}"`));
    assert.equal(invoiceVisibleStatus(invoice).label,'Pendiente');
-   assert.match(paymentStatusBanner(),/Se consultará el estado/);
+   assert.match(paymentStatusBanner(),/Si ya pagaste, no vuelvas a pagar\./);
  }
  runtime.paymentItems=[attempt('UNCONFIRMED',{can_resume:false})];
  assert.equal(invoiceVisibleStatus(invoice).label,'En verificación');

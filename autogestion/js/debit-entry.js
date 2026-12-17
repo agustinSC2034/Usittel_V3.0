@@ -36,7 +36,7 @@ function result({ state, type, last, date }) {
     ? `${labels[type]} ${type === 'DD' ? 'terminado' : 'terminada'} en ${last}` : '';
   const status = {
     registered: ['success', offline ? 'Simulación completada' : 'Adhesión registrada',
-      `${detail}. ${lab ? (offline ? 'El CBU de ejemplo quedó en esta PC.' : 'Roela confirmó que sigue vigente.') : 'Antes de pagar tu próxima factura, revisá si ya figura el débito automático.'}`],
+      `${detail}. ${lab ? (offline ? 'El CBU de ejemplo quedó en esta PC.' : 'Roela confirmó que sigue vigente.') : 'SIRO confirmó que el débito automático está vigente para este servicio.'}`],
     review: ['warning', 'Tu adhesión necesita revisión', 'Contactanos antes de hacer otra solicitud.'],
     pending: ['info', 'Adhesión en revisión', 'Volvé a consultar el estado más tarde. No hace falta enviarla otra vez.'],
     rejected: ['warning', 'No se pudo registrar la adhesión', 'Contactanos para revisar el medio de pago.'],

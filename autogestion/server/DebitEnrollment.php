@@ -111,6 +111,11 @@ final class DebitEnrollment {
             }
             $type=$row['tipoAdhesion']??null;
             $number=$row['numeroAdhesion']??null;
+            if ($match===null && in_array($type,['VS','MC'],true) && is_string($number) &&
+                preg_match('/^X{12}([0-9]{4})$/D',$number,$masked)) {
+                $match=['type'=>$type,'last'=>$masked[1],'date'=>$row['fechaAlta'],'masked'=>true];
+                continue;
+            }
             if($match!==null || !in_array($type,['VS','MC','DD'],true) ||
                 !is_string($number) || !preg_match($type==='DD'?'/^\d{22}$/D':'/^\d{16}$/D',$number))
                 throw new Failure('DEBIT_UNCERTAIN');
@@ -137,6 +142,21 @@ final class DebitEnrollment {
     }
 
     private function verified(array $match,?array $saved): array {
+        // The bank confirms one active mandate for this exact service. A masked
+        // response confirms only the reported brand and ending, never the full PAN.
+        if (!empty($match['masked'])) {
+            if ($saved!==null && (($saved['type']??null)!==$match['type'] ||
+                ($saved['last']??null)!==$match['last'] ||
+                (isset($saved['date']) && !self::sameInstant($saved['date'],$match['date'])))) return ['state'=>'review'];
+            if ($saved!==null && $saved['state']!=='registered') {
+                $saved['state']='registered';
+                $saved['date']=$match['date'];
+                $saved['verifiedAt']=gmdate('c');
+                $this->save($saved);
+            }
+            unset($match['masked']);
+            return ['state'=>'registered']+$match;
+        }
         if($saved!==null) {
             if(!hash_equals($saved['fingerprint'],$match['fingerprint']) ||
                 (isset($saved['date']) && !self::sameInstant($saved['date'],$match['date']))) return ['state'=>'review'];
@@ -176,6 +196,12 @@ final class DebitEnrollment {
                     $record['state']='rejected';
                     $this->save($record);
                 }
+                if ($e instanceof Failure && $e->kind==='DEBIT_FORMAT') {
+                    try {
+                        $active=$this->current($this->bank->lookup($this->cpe));
+                        if ($active!==null) return $this->verified($active,$record);
+                    } catch (\Throwable) { /* Keep pending until a read succeeds. */ }
+                }
                 return ['state'=>$record['state']];
             }
             try {
@@ -185,6 +211,7 @@ final class DebitEnrollment {
                 $record['acceptedAt']=gmdate('c');
                 $this->save($record);
                 $found=$this->current($this->bank->lookup($this->cpe));
+                if (!empty($found['masked'])) return $this->verified($found,$record);
                 if($found && hash_equals($posted['fingerprint'],$found['fingerprint']) && self::sameInstant($posted['date'],$found['date'])) return $this->verified($found,$record);
             } catch(\Throwable) { /* A later read can reconcile a lost response. Never replay. */ }
             return ['state'=>'pending'];

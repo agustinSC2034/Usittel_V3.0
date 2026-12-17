@@ -237,6 +237,11 @@ try {
         check(flow($bank,$dir)->run('VS',VISA) === ['state'=>'pending'] && $bank->posts === 1,'pending not replayed');
         check(flow($bank,$dir)->run() === PUBLIC_VISA && $bank->posts === 1,'later read reconciles');
     }
+    $masked=['numeroAdhesion'=>str_repeat('X',12).substr(VISA,-4)]+ACTIVE;
+    $bank=new MemoryDebitBank([[],[$masked]],new Failure('DEBIT_FORMAT'));
+    check(flow($bank,newDirectory())->run('VS',VISA)===PUBLIC_VISA && $bank->posts===1,'masked live read after uncertain response');
+    $bank=new MemoryDebitBank([[],[['numeroAdhesion'=>str_repeat('X',12).'9999']+ACTIVE]],new Failure('DEBIT_FORMAT'));
+    check(flow($bank,newDirectory())->run('VS',VISA)===['state'=>'review'],'different masked ending requires review');
     $bank = new MemoryDebitBank([[],[],[]],new Failure('DEBIT_REJECTED',422));
     $flow = flow($bank,newDirectory());
     check($flow->run('VS',VISA) === ['state'=>'rejected'] && $flow->run('VS',VISA) === ['state'=>'rejected']

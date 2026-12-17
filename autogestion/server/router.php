@@ -36,6 +36,9 @@ $redirectPaymentReturn=static function(string $mount): never {
 if($physicalEntry) {
     $route=$_GET['route']??null;
     if(!is_string($route) || strlen($route)>64 || !preg_match('/\A[a-z][a-z0-9-]*\z/D',$route)) {http_response_code(400);exit;}
+    if($route==='debit-page' && $_SERVER['REQUEST_METHOD']==='GET' && count($_GET)===1) {
+        require __DIR__.'/../debito.php'; exit;
+    }
     if($route==='payment-return') $redirectPaymentReturn($mount);
     unset($_GET['route']);
     $dispatchApi($route);

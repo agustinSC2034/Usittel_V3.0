@@ -32,7 +32,7 @@ export const invoicePdf = id => pdf(`invoice-document?id=${encodeURIComponent(id
 export const paymentReceiptPdf = id => pdf(`payment-receipt?id=${encodeURIComponent(id)}`, 'No pudimos descargar el comprobante.');
 export async function request(route, data) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), route.startsWith('payment-') ? 110000 : 65000);
+  const timer = setTimeout(() => controller.abort(), route.startsWith('debit-') ? 215000 : route.startsWith('payment-') ? 110000 : 65000);
   try {
     const response = await fetch(apiUrl(route), { credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
       headers: serviceHeaders(),

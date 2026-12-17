@@ -1,3 +1,4 @@
+import { openDebit } from './debit.js';
 import { request, invoicePdf, paymentReceiptPdf } from './api.js';
 import { customer, invoices, ticket, money, runtime, initialize, clearData, applyOverview, appendInvoices, planLabel, addressLabel } from './data.js';
 import { shell, contractLabel, routes, status, icon, button, input, invoicePayButton, invoiceVisibleStatus, operationAlert, escapeHTML as e } from './components.js';
@@ -26,7 +27,10 @@ let serviceBusy = false;
 // Navigation hint only; authorization and all outcome checks remain on the server.
 let returnAttempt = paymentReturnAttempt(location.hash);
 if (returnAttempt) { runtime.billingView = 'invoices'; history.replaceState(null, '', '#/facturas'); }
-function applyServices(data) { if (typeof data.payments_enabled === 'boolean') runtime.paymentsEnabled = data.payments_enabled; if (typeof data.phantom_posting_enabled === 'boolean') runtime.phantomPostingEnabled = data.phantom_posting_enabled; if (typeof data.payment_history_enabled === 'boolean') runtime.paymentHistoryEnabled = data.payment_history_enabled; runtime.services = data.services || []; runtime.selectedServiceId = data.selectedServiceId || null; runtime.servicesUnavailable = data.servicesUnavailable === true; }
+function applyServices(data) {
+  if (typeof data.debit_enrollment === 'boolean') runtime.debitEnrollment = data.debit_enrollment;
+  runtime.debitSandbox = data.debit_sandbox === true && data.mode === 'demo' && location.host === '127.0.0.1:4197';
+  if (typeof data.payments_enabled === 'boolean') runtime.paymentsEnabled = data.payments_enabled; if (typeof data.phantom_posting_enabled === 'boolean') runtime.phantomPostingEnabled = data.phantom_posting_enabled; if (typeof data.payment_history_enabled === 'boolean') runtime.paymentHistoryEnabled = data.payment_history_enabled; runtime.services = data.services || []; runtime.selectedServiceId = data.selectedServiceId || null; runtime.servicesUnavailable = data.servicesUnavailable === true; }
 let dataGeneration = 0;
 
 let speedTimer;
@@ -174,6 +178,7 @@ document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action]');
   if (!target || target.disabled) return;
   const action = target.dataset.action;
+  if (action === 'debit-open') return openDebit(dialog, openDialog);
   if (action === 'chat-launcher') {
     const success = target.getAttribute('aria-expanded') === 'true' ? await closeCentralChat() : await openCentralChat();
     if (!success) toast('El chat no está disponible en este momento. Volvé a intentar más tarde.');
@@ -498,6 +503,9 @@ async function boot() {
       ? { mode: 'demo', backend: false, authenticated: false, payments_enabled: false, phantom_posting_enabled: false, payment_history_enabled: false }
       : await request('bootstrap');
     runtime.backend = session.backend !== false;
+    runtime.debitLab = session.debit_lab === true;
+    runtime.proofLab = session.proof_lab === true;
+    runtime.debitRequests = session.debit_requests === true;
     await initialize(session.mode); applyServices(session); authenticated = session.authenticated;
     if (authenticated) notificationRoute = null;
     setPushEnabled(session.push_enabled, toast);
@@ -512,6 +520,6 @@ async function boot() {
 }
 window.addEventListener('hashchange', () => { if (runtime.mode) render(); });
 window.addEventListener('pageshow', event => { if (event.persisted) boot(); });
-configureCentralChatIdentity(() => runtime.backend && runtime.mode === 'phantom'
+if (!(location.hostname === '127.0.0.1' && document.querySelector('meta[name=debit-lab]'))) configureCentralChatIdentity(() => runtime.backend && runtime.mode === 'phantom'
   ? request('chat-entry', {}) : { authenticated: false, identity: 'anonymous' });
 boot();

@@ -37,6 +37,14 @@ function config(): array {
         if (($url['scheme'] ?? '') !== 'https' || empty($url['host']) || isset($url['user']) || isset($url['pass']) || isset($url['query']) || isset($url['fragment'])
             || !is_string($c['api_user'] ?? null) || $c['api_user'] === '' || !is_string($c['api_pass'] ?? null) || $c['api_pass'] === '') throw new Failure('CONFIGURATION');
     }
+    $runtime=getenv('MI_USITTEL_RUNTIME');
+    if (!isset($c['debit_enrollment']) && $runtime && $c['mode']==='phantom') {
+        $pilot=$runtime.'/siro-pilot-v1.json';
+        if (is_file($pilot) && !is_link($pilot) && !insideRepo(realpath($pilot))) {
+            $settings=json_decode((string)file_get_contents($pilot),true);
+            if (is_array($settings)) $c['debit_enrollment']=$settings;
+        }
+    }
     return $c;
 }
 function insideRepo(string $path): bool {

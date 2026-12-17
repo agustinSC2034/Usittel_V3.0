@@ -105,7 +105,31 @@ try {
         if (!$tmp || file_put_contents($tmp,json_encode($data,JSON_THROW_ON_ERROR))===false || !chmod($tmp,0600) || !link($tmp,$path)) throw new Failure('PRIVATE_STORAGE');
         unlink($tmp);
     }
-    echo "Convenio y servicios verificados. Configuración privada disponible.\n";
+    if (is_link($path)) throw new Failure('PRIVATE_STORAGE');
+    $settings=json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR);
+    if (($settings['agreement']??null)!==$agreement || ($settings['admin']??null)!==$admin ||
+        ($settings['enabled']??null)!==true || ($settings['environment']??null)!=='produccion' ||
+        !is_string($settings['journal_key']??null) || strlen($settings['journal_key'])<32)
+        throw new Failure('CONFIGURATION');
+    if (($settings['all_services']??false)!==true) {
+        $settings['all_services']=true;
+        $tmp=tempnam($runtime,'debit-config-');
+        if (!$tmp) throw new Failure('PRIVATE_STORAGE');
+        try {
+            if (!chmod($tmp,0600) || file_put_contents($tmp,json_encode($settings,JSON_THROW_ON_ERROR))===false ||
+                !rename($tmp,$path)) throw new Failure('PRIVATE_STORAGE');
+        } finally { if (is_file($tmp)) unlink($tmp); }
+    }
+    require_once __DIR__.'/../autogestion/server/DebitPortal.php';
+    $_SERVER['HTTPS']='on';
+    $live=config();
+    if (!debitPortalEnabled($live,725) || debitPortalEnabled($live,null) ||
+        ($live['debit_enrollment']['cbu_approved']??null)!==true ||
+        ($live['debit_enrollment']['verify_card_at_bank']??null)!==true ||
+        ($live['debit_enrollment']['allow_enroll']??null)!==true ||
+        ($live['debit_enrollment']['capture_approved']??null)!==true ||
+        ($live['debit_enrollment']['billing_approved']??null)!==true) throw new Failure('CONFIGURATION');
+    echo "Acceso general configurado para el convenio verificado.\n";
 } catch (\Throwable $e) {
     fwrite(STDERR,"No se pudo preparar el piloto: ".($e instanceof Failure?$e->kind:'CONFIGURATION')."\n"); exit(1);
 }

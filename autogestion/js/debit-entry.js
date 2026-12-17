@@ -71,7 +71,7 @@ function confirm(type, last) {
   show(`<p class="debit-title">${e(labels[type])} · •••• ${e(last)}</p>
     <p class="debit-note">Esta adhesión no paga las facturas que ya vencieron.</p>
     <label class="debit-consent"><input type="checkbox" id="consent">
-      <span>${lab ? 'Autorizo esta prueba con datos ficticios y sin cobros.' : 'Autorizo el débito automático de mis próximas facturas de este servicio en el medio indicado.'}</span></label>
+      <span>${lab ? 'Autorizo esta prueba con datos ficticios y sin cobros.' : 'Autorizo el débito automático de mis próximas facturas de este servicio.' + (kind === 'card' ? ' Confirmo que mi tarjeta es de crédito.' : '')}</span></label>
     ${button(submit, 'submit', true)}
     ${lab ? '' : '<button type="button" id="edit" class="debit-link">Cambiar medio de pago</button>'}`);
   const check = panel.querySelector('#consent');
@@ -109,7 +109,7 @@ function choose(method) {
   show(`<p class="debit-title">Sin débito automático adherido</p><p>¿Cómo querés pagar?</p>
     <div class="debit-choice" role="group" aria-label="Medio de pago">
       ${methods.includes('card') ? option('card', 'Tarjeta de crédito', 'credit-card') : ''}${methods.includes('account') ? option('account', 'CBU', 'briefcase') : ''}</div>
-    <p class="debit-note">${isCard ? 'Visa o Mastercard de crédito emitida por un banco.' : 'Usá una cuenta bancaria a tu nombre.'}</p>
+    <p class="debit-note">${isCard ? 'Solo Visa o Mastercard de crédito bancarias. Si tenés una tarjeta de débito, elegí CBU.' : 'Usá una cuenta bancaria a tu nombre.'}</p>
     <label for="instrument">${isCard ? 'Número de tarjeta de crédito (16 dígitos)' : 'CBU de 22 dígitos'}</label>
     <input id="instrument" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" spellcheck="false" aria-describedby="feedback">
     <p class="debit-error" role="alert" id="feedback"></p>${button('Continuar', 'next', true)}`);

@@ -7,7 +7,7 @@ function debitPortalEnabled(array $c,?int $selected): bool {
     $d=$c['debit_enrollment']??null;
     return $selected!==null && $selected>0 && ($c['mode']??null)==='phantom' && is_array($d)
         && ($d['enabled']??false)===true && ($d['environment']??null)==='produccion'
-        && in_array($selected,[1,5],true) && in_array($selected,is_array($d['allowed_idas']??null)?$d['allowed_idas']:[],true)
+        && ((($d['all_services']??false)===true) || in_array($selected,is_array($d['allowed_idas']??null)?$d['allowed_idas']:[],true))
         && !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off'
         && is_string($d['journal_key']??null) && strlen($d['journal_key'])>=32
         && is_string($d['agreement']??null) && preg_match('/^\d{10}$/D',$d['agreement'])

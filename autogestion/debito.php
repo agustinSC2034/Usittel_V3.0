@@ -18,7 +18,7 @@ header('Content-Type: text/html; charset=utf-8');
   <link rel="icon" href="assets/favicon.png">
   <link rel="stylesheet" href="assets/app.css">
   <link rel="stylesheet" href="assets/debit.css">
-  <script type="module" src="js/debit-entry.js"></script>
+  <script type="module" src="js/debit-entry.js?v=20261217-general"></script>
 </head>
 <body class="debit-screen">
   <main class="debit-card">

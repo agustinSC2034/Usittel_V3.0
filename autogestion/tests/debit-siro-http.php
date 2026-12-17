@@ -182,6 +182,12 @@ try {
     unset($_SERVER['HTTPS']);
     scenario('reject plain HTTP',[],fn()=>$action('debit-info',[]),'NOT_FOUND',$production);
     $_SERVER['HTTPS']='on';
+    foreach ([1=>true,5=>true,725=>true,0=>false] as $id=>$expected) {
+        $general=$cfg;
+        $general['debit_enrollment']['all_services']=true;
+        if (debitPortalEnabled($general,$id)!==$expected) throw new \LogicException('general access');
+        ++$count;
+    }
     foreach([['allowed_idas'=>[5]],['enabled'=>false],['environment'=>'homologacion'],['journal_key'=>'']] as $edit)
         scenario('reject unapproved service',[],fn()=>$action('debit-info',[],$edit),'NOT_FOUND',$production);
     foreach(['allow_enroll','capture_approved','billing_approved','issuer_approved'] as $key)
@@ -196,6 +202,33 @@ try {
         [...$empty,['Adhesiones',200,VISA+ACTIVE,VISA],[LOOKUP,200,[VISA+ACTIVE]]],
         fn()=>array_diff_key($action('debit-enroll',$send),['cancelNonce'=>1]),['state'=>'registered','type'=>'VS','last'=>'0002','date'=>ACTIVE['fechaAlta']],$production);
     scenario('immediate replay',[],fn()=>$action('debit-enroll',$send),'SERVICE_RATE_LIMIT',$production);
+    $original=$_SESSION['debit_cancel'];
+    $confirm=['consent'=>true,'nonce'=>$original['nonce']];
+    foreach (['declined','service changed','expired','missing confirmation'] as $invalidCase) {
+        $_SESSION['debit_cancel']=$original;
+        $body=$confirm;
+        if ($invalidCase==='declined') $body['consent']=false;
+        if ($invalidCase==='service changed') $_SESSION['debit_cancel']['scope']='previous-service';
+        if ($invalidCase==='expired') $_SESSION['debit_cancel']['until']=time()-1;
+        if ($invalidCase==='missing confirmation') unset($body['nonce']);
+        unset($_SESSION['debit_debit-cancel_1']);
+        scenario($invalidCase.' prevents bank request',[],fn()=>$action('debit-cancel',$body),'DEBIT_EXPIRED',$production);
+    }
+    $activeLookup=[LOOKUP,200,[VISA+ACTIVE]];
+    $closedRow=['fechaBaja'=>'2026-12-17T00:00:00']+VISA+ACTIVE;
+    $timedOut=['Adhesiones/Desactivar/'.TARGET,0,null,['nro_cpe'=>TARGET]];
+    foreach ([
+        'timeout but cancellation recorded'=>[[LOOKUP,200,[$closedRow]],['state'=>'cancelled']],
+        'timeout while still active'=>[$activeLookup,['state'=>'cancel_unconfirmed']],
+        'empty lookup without dated cancellation'=>[[LOOKUP,200,[]],['state'=>'cancel_unconfirmed']],
+        'bank unavailable on verification'=>[[LOOKUP,503,[]],'DEBIT_HTTP']
+    ] as $case=>[$after,$expected]) {
+        $_SESSION['debit_cancel']=$original;
+        unset($_SESSION['debit_debit-cancel_1']);
+        scenario($case,[...AUTHORIZATION,$activeLookup,$timedOut,$after],fn()=>$action('debit-cancel',$confirm),$expected,$production);
+    }
+    $_SESSION['debit_cancel']=$original;
+    unset($_SESSION['debit_debit-cancel_1']);
     $cancel=['consent'=>true,'nonce'=>$_SESSION['debit_cancel']['nonce']];
     $closed=['fechaBaja'=>'2026-12-17T00:00:00']+VISA+ACTIVE;
     scenario('cancel with explicit confirmation and independent lookup',

@@ -171,6 +171,35 @@ final class DebitEnrollment {
         return ['state'=>'registered']+$match;
     }
 
+    private function cancelled(array $rows, array $expected): bool {
+        foreach ($rows as $row) {
+            if ($row['fechaBaja'] === null || !isset($expected['date']) ||
+                !self::sameInstant($expected['date'],$row['fechaAlta'])) continue;
+            $row['fechaBaja'] = null;
+            $old = $this->current([$row]);
+            if ($old['type'] === $expected['type'] && $old['last'] === $expected['last'] &&
+                (!isset($expected['fingerprint'],$old['fingerprint']) || hash_equals($expected['fingerprint'],$old['fingerprint']))) return true;
+        }
+        return false;
+    }
+
+    public function cancel(array $expected): array {
+        if (!$this->canEnroll || !($this->bank instanceof DebitCancellation)) throw new Failure('FORBIDDEN',403);
+        return locked($this->file.'.lock',function() use ($expected) {
+            if (!$this->bank->authorized($this->agreement)) throw new Failure('DEBIT_CONFIGURATION');
+            $rows=$this->bank->lookup($this->cpe);
+            $active=$this->current($rows);
+            if ($active===null && $this->cancelled($rows,$expected)) return ['state'=>'cancelled'];
+            if (!$active || $active['type']!==$expected['type'] || $active['last']!==$expected['last'] ||
+                $active['date']!==$expected['date']) throw new Failure('DEBIT_EXPIRED',409);
+            try { $this->bank->deactivate($this->cpe); }
+            catch (Failure $e) { /* A lost response can still correspond to a completed cancellation. */ }
+            $rows=$this->bank->lookup($this->cpe);
+            if ($this->current($rows)===null && $this->cancelled($rows,$expected)) return ['state'=>'cancelled'];
+            return ['state'=>'cancel_unconfirmed'];
+        });
+    }
+
     public function run(?string $type=null,#[\SensitiveParameter] ?string $number=null): array {
         return locked($this->file.'.lock',function() use($type,$number) {
             clearstatcache(true,$this->file);
@@ -179,7 +208,9 @@ final class DebitEnrollment {
                 !is_string($saved['fingerprint']??null) || !in_array($saved['state']??null,['pending','registered','rejected'],true)))
                 throw new Failure('PRIVATE_STORAGE');
             if(!$this->bank->authorized($this->agreement)) throw new Failure('DEBIT_CONFIGURATION');
-            $match=$this->current($this->bank->lookup($this->cpe));
+            $rows=$this->bank->lookup($this->cpe);
+            $match=$this->current($rows);
+            if ($saved!==null && $saved['state']==='registered' && $this->cancelled($rows,$saved)) $saved=null;
             if($match!==null) return $this->verified($match,$saved);
             if($saved!==null) return ['state'=>$saved['state']==='registered'?'review':$saved['state']];
             if($this->alreadyPreferred) return ['state'=>'review'];

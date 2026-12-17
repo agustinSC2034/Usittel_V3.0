@@ -9,7 +9,11 @@ interface DebitBank {
     public function enroll(string $cpe, string $type, #[\SensitiveParameter] string $number): array;
 }
 
-final class DebitSiroHttp implements DebitBank {
+interface DebitCancellation {
+    public function deactivate(string $cpe): void;
+}
+
+final class DebitSiroHttp implements DebitBank, DebitCancellation {
     private const HOSTS = [
         'homologacion'=>['https://apisesionh.bancoroela.com.ar/auth/Sesion', 'https://apisiroh.bancoroela.com.ar/siro/'],
         'produccion'=>['https://apisesion.bancoroela.com.ar/auth/Sesion', 'https://apisiro.bancoroela.com.ar/siro/'],
@@ -113,6 +117,12 @@ final class DebitSiroHttp implements DebitBank {
             throw new Failure('DEBIT_FORMAT');
         }
         return (array)$row;
+    }
+
+    public function deactivate(string $cpe): void {
+        if (($this->settings['allow_enroll'] ?? false) !== true) throw new Failure('FORBIDDEN',403);
+        $this->checkScope($cpe);
+        $this->request('Adhesiones/Desactivar/'.$cpe, ['nro_cpe'=>$cpe]);
     }
 
     private function sessionToken(): string {

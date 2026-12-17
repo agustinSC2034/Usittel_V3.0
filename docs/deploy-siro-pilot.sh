@@ -14,6 +14,7 @@ for f in $files; do
   if test -f "$dest/$f"; then
     if cmp -s "$f" "$dest/$f"; then continue; fi
     if git cat-file -e "df765c0:$f" 2>/dev/null && test "$(git hash-object "$dest/$f")" = "$(git rev-parse "df765c0:$f")"; then continue; fi
+    if git cat-file -e "6a1353e:$f" 2>/dev/null && test "$(git hash-object "$dest/$f")" = "$(git rev-parse "6a1353e:$f")"; then continue; fi
     expected=$(git rev-parse "$base:$f") || exit 3
     if test "$(git hash-object "$dest/$f")" != "$expected"; then echo "Revisar archivo publicado: $f"; exit 3; fi
   elif git cat-file -e "$base:$f" 2>/dev/null; then echo "Falta archivo publicado: $f"; exit 3

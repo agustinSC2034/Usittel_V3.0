@@ -30,7 +30,7 @@ function lock(value) {
   busy = value;
   cases.querySelectorAll('button').forEach(node => { node.disabled = value; });
 }
-function result({ state, type, last, date }) {
+function result({ state, type, last, date, cancelNonce }) {
   number = ''; nonce = '';
   const detail = typeof last === 'string' && /^\d{4}$/.test(last) && labels[type]
     ? `${labels[type]} ${type === 'DD' ? 'terminado' : 'terminada'} en ${last}` : '';
@@ -40,11 +40,28 @@ function result({ state, type, last, date }) {
     review: ['warning', 'Tu adhesión necesita revisión', 'Contactanos antes de hacer otra solicitud.'],
     pending: ['info', 'Adhesión en revisión', 'Volvé a consultar el estado más tarde. No hace falta enviarla otra vez.'],
     rejected: ['warning', 'No se pudo registrar la adhesión', 'Contactanos para revisar el medio de pago.'],
+    cancelled: ['success','Débito automático dado de baja','SIRO confirmó la baja para este servicio.'],
+    cancel_unconfirmed: ['info','Baja sin confirmar','Volvé a consultar el estado antes de continuar.'],
     readonly: ['info', 'Sin adhesión registrada', 'La consulta está en modo de solo lectura.'],
   }[state] || ['info', 'No pudimos verificar el estado', 'Volvé a consultar antes de hacer otra solicitud.'];
   const proof = lab && date && state === 'registered'
     ? `<p class="debit-note">${offline ? 'Simulación local' : 'Alta informada por SIRO'} · ${e(date.replace('T', ' '))}</p>` : '';
-  show(operationAlert(...status) + proof + button('Volver a consultar', 'refresh'));
+  show(operationAlert(...status) + proof + button('Volver a consultar', 'refresh') +
+    (cancelNonce ? '<button type="button" class="debit-link" id="cancel">Dar de baja el débito automático</button>' : ''));
+  if (cancelNonce) panel.querySelector('#cancel').onclick = () => {
+    show('<p class="debit-title">¿Querés dar de baja el débito automático?</p>' +
+      '<p class="debit-note">' + e(service.textContent + ' · ' + detail) + '</p>' +
+      button('Mantener el débito', 'keep') + button('Confirmar baja', 'confirm-cancel'));
+    panel.querySelector('#keep').onclick = load;
+    panel.querySelector('#confirm-cancel').onclick = async () => {
+      if (busy) return;
+      lock(true);
+      show('<p role="status">Consultando la baja en SIRO…</p>');
+      try { result(await request('debit-cancel', {nonce:cancelNonce, consent:true})); }
+      catch { result({state:'cancel_unconfirmed'}); }
+      finally { lock(false); }
+    };
+  };
   panel.querySelector('#refresh').onclick = load;
 }
 
@@ -89,7 +106,7 @@ function choose(method) {
   const isCard = method === 'card';
   const option = (key, label, symbol) => `<button type="button" data-method="${key}"
     aria-pressed="${key === method}">${icon(symbol)}${label}</button>`;
-  show(`<p class="debit-title">¿Cómo querés pagar?</p>
+  show(`<p class="debit-title">Sin débito automático adherido</p><p>¿Cómo querés pagar?</p>
     <div class="debit-choice" role="group" aria-label="Medio de pago">
       ${methods.includes('card') ? option('card', 'Tarjeta de crédito', 'credit-card') : ''}${methods.includes('account') ? option('account', 'CBU', 'briefcase') : ''}</div>
     <p class="debit-note">${isCard ? 'Visa o Mastercard de crédito emitida por un banco.' : 'Usá una cuenta bancaria a tu nombre.'}</p>

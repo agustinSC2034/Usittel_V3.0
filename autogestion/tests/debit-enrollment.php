@@ -40,7 +40,8 @@ function fails(string $kind, callable $action): void {
 function recordPath(string $dir, string $environment, string $cpe): string {
     return $dir.'/adhesion-'.hash('sha256',$environment.':'.$cpe).'.json';
 }
-final class MemoryDebitBank implements DebitBank {
+final class MemoryDebitBank implements DebitBank, DebitCancellation {
+    public function deactivate(string $cpe): void { $this->events[]="cancel"; }
     public bool $allowed = true;
     public array $events = [];
     public int $posts = 0;
@@ -150,7 +151,7 @@ try {
         $r=flow(new MemoryDebitBank([[['fechaAlta'=>$instant]+ACTIVE]]),$dir)->run();
         check($r['state']===($same?'registered':'review'),'timestamp rounding');
     }
-    foreach ([[],[CANCELLED],[['fechaAlta'=>'2026-12-14T11:12:13Z'] + ACTIVE],[['numeroAdhesion'=>'4555555555551111'] + ACTIVE],
+    foreach ([[],[['fechaAlta'=>'2026-12-14T11:12:13Z'] + ACTIVE],[['numeroAdhesion'=>'4555555555551111'] + ACTIVE],
         [['numeroAdhesion'=>MC,'tipoAdhesion'=>'MC'] + ACTIVE]] as $changed) {
         $other = new MemoryDebitBank([$changed]);
         check(flow($other,$dir)->run('VS',VISA) === ['state'=>'review'] && !$other->posts,'changed or missing record');
@@ -249,6 +250,17 @@ try {
     $bank = new MemoryDebitBank([new Failure('DEBIT_TIMEOUT')]);
     fails('DEBIT_TIMEOUT',fn()=>flow($bank,newDirectory())->run('VS',VISA));
     check(!$bank->posts && !is_file($bank->file),'initial lookup failure is safe');
+    foreach ([[[CANCELLED],'cancelled'],[[ACTIVE],'cancel_unconfirmed'],[[],'cancel_unconfirmed']] as [$after,$state]) {
+        $bank=new MemoryDebitBank([[ACTIVE],$after]);
+        $flow=flow($bank,newDirectory());
+        check($flow->cancel(PUBLIC_VISA)===['state'=>$state] && $bank->events===['authorize','lookup','cancel','lookup'],'cancel readback '.$state);
+    }
+    $bank=new MemoryDebitBank([[ACTIVE]]);
+    fails('DEBIT_EXPIRED',fn()=>flow($bank,newDirectory())->cancel(['last'=>'9999']+PUBLIC_VISA));
+    check(!in_array('cancel',$bank->events,true),'changed mandate protected');
+    $bank=new MemoryDebitBank([[],[ACTIVE],[CANCELLED]]);
+    $flow=flow($bank,newDirectory());
+    check($flow->run('VS',VISA)===PUBLIC_VISA && $flow->run()===['state'=>'none'],'outside cancellation wins over saved registration');
     echo $count;
 } finally {
     foreach ($dirs as $dir) {

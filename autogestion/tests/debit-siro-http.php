@@ -194,8 +194,15 @@ try {
     $send=['consent'=>true,'nonce'=>$_SESSION['debit_challenge']['nonce'],'method'=>'card','number'=>CARD];
     scenario('approved production configuration with mock only',
         [...$empty,['Adhesiones',200,VISA+ACTIVE,VISA],[LOOKUP,200,[VISA+ACTIVE]]],
-        fn()=>$action('debit-enroll',$send),['state'=>'registered','type'=>'VS','last'=>'0002','date'=>ACTIVE['fechaAlta']],$production);
+        fn()=>array_diff_key($action('debit-enroll',$send),['cancelNonce'=>1]),['state'=>'registered','type'=>'VS','last'=>'0002','date'=>ACTIVE['fechaAlta']],$production);
     scenario('immediate replay',[],fn()=>$action('debit-enroll',$send),'SERVICE_RATE_LIMIT',$production);
+    $cancel=['consent'=>true,'nonce'=>$_SESSION['debit_cancel']['nonce']];
+    $closed=['fechaBaja'=>'2026-12-17T00:00:00']+VISA+ACTIVE;
+    scenario('cancel with explicit confirmation and independent lookup',
+        [...AUTHORIZATION,[LOOKUP,200,[VISA+ACTIVE]],['Adhesiones/Desactivar/'.TARGET,200,$closed,['nro_cpe'=>TARGET]],[LOOKUP,200,[$closed]]],
+        fn()=>$action('debit-cancel',$cancel),['state'=>'cancelled'],$production);
+    unset($_SESSION['debit_debit-cancel_1']);
+    scenario('spent confirmation cannot replay',[],fn()=>$action('debit-cancel',$cancel),'DEBIT_EXPIRED',$production);
     foreach([['expires'=>time()-1],['environment'=>'homologacion'],['source'=>'']] as $edit) {
         file_put_contents($issuerPath,json_encode($edit+$feed));
         if(debitCatalog(['issuer_sha256'=>hash_file('sha256',$issuerPath)]+$d)!==[]) throw new \LogicException('unsafe catalog');

@@ -55,7 +55,21 @@ function debitPortal(array $c,string $dir,Phantom $ph,int $ida,string $route,#[\
     $scope=hash('sha256',implode('|',[(string)$ida,$cpe,$_SESSION['service_revision'],$d['admin']]));
     if($route==='debit-issuer' && (($_SESSION['debit_challenge']['scope']??null)!==$scope ||
        ($_SESSION['debit_challenge']['until']??0)<time())) throw new Failure('DEBIT_EXPIRED',409);
+    if ($route==='debit-cancel') {
+        $challenge=$_SESSION['debit_cancel']??[];
+        unset($_SESSION['debit_cancel']);
+        if (count($payload)!==2 || ($payload['consent']??null)!==true || !is_string($payload['nonce']??null) ||
+            ($challenge['scope']??null)!==$scope || ($challenge['until']??0)<time() ||
+            !hash_equals($challenge['nonce'],$payload['nonce'])) throw new Failure('DEBIT_EXPIRED',409);
+        return $flow->cancel($challenge['mandate']);
+    }
+    if ($route==='debit-info') unset($_SESSION['debit_cancel']);
     $result=debitAction($route,$payload,$flow,$scope,$catalog,null,$verifyAtBank);
     if ($route==='debit-info') $result['methods']=$methods;
+    if ($canWrite && ($result['state']??null)==='registered') {
+        $nonce=bin2hex(random_bytes(32));
+        $_SESSION['debit_cancel']=['nonce'=>$nonce,'scope'=>$scope,'until'=>time()+300,'mandate'=>$result];
+        $result['cancelNonce']=$nonce;
+    }
     return $result;
 }

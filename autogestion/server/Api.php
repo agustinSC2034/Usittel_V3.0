@@ -64,7 +64,7 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
     $expected+=['request-prepare'=>'POST','request-create'=>'POST','request-refresh'=>'POST','service-requests'=>'GET'];
     $expected+=['push-status'=>'GET','push-register'=>'POST','push-remove'=>'POST'];
     $expected+=['chat-entry'=>'POST','debit-status'=>'GET','debit-request'=>'POST'];
-    $expected+=['debit-info'=>'POST','debit-issuer'=>'POST','debit-enroll'=>'POST'];
+    $expected+=['debit-info'=>'POST','debit-issuer'=>'POST','debit-enroll'=>'POST','debit-cancel'=>'POST'];
     if(!isset($expected[$route])) throw new Failure('NOT_FOUND',404);
     if($method!==$expected[$route]) throw new Failure('METHOD',405);
     $allowedQuery=match($route) {'invoices'=>['offset'],'invoice','invoice-document','payment-receipt'=>['id'],default=>[]};
@@ -140,7 +140,7 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
     $ph->scope($ids);$ida=$_SESSION['selected_ida'];
     // A revision is a precondition, never authorization. PHP's session lock serializes selection and reads.
     if(count($ids)>1 && ($_SERVER['HTTP_X_SERVICE_REVISION']??'')!==$_SESSION['service_revision']) throw new Failure('SERVICE_CHANGED',409);
-    if(in_array($route,['debit-info','debit-issuer','debit-enroll'],true)) {
+    if(in_array($route,['debit-info','debit-issuer','debit-enroll','debit-cancel'],true)) {
         if(!in_array($ida,$ids,true) || !debitPortalEnabled($c,$ida)) throw new Failure('NOT_FOUND',404);
         if(($_SERVER['HTTP_X_SERVICE_REVISION']??'')!==($_SESSION['service_revision']??null))
             throw new Failure('SERVICE_CHANGED',409);

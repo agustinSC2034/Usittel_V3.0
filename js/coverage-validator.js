@@ -72,13 +72,28 @@
     return element;
   }
 
-  function showResult(title, text, status, contact = true) {
+  function buildCoverageWhatsappUrl(status, address) {
+    if (!address) return 'https://wa.me/5492494060345';
+    const label = `${address.street} ${address.number}`;
+    const messages = {
+      available: `Hola, consulté cobertura en la web para ${label} y figura disponible. Quisiera contratar.`,
+      planned: `Hola, consulté cobertura en la web para ${label} y figura como zona de ampliación prevista. Quisiera más información.`,
+      outside: `Hola, consulté cobertura en la web para ${label} y no figura cobertura registrada. ¿Me confirman disponibilidad?`,
+      unknown: `Hola, quiero confirmar cobertura en Tandil para ${label}.`,
+      review: `Hola, quiero confirmar cobertura en Tandil para ${label}.`
+    };
+    const text = messages[status] || `Hola, quiero consultar cobertura en Tandil para ${label}.`;
+    return `https://wa.me/5492494060345?text=${encodeURIComponent(text)}`;
+  }
+
+  function showResult(title, text, status, contact = true, address = null) {
     const box = textElement('div', '', 'coverage-response');
     box.dataset.status = status;
     box.append(textElement('h3', title), textElement('p', text));
     if (contact) {
       const link = textElement('a', 'Consultar por WhatsApp');
-      link.href = 'https://wa.me/5492494060345';
+      link.href = buildCoverageWhatsappUrl(status, address);
+      link.dataset.waIntent = 'coverage';
       link.target = '_blank';
       link.rel = 'noopener';
       box.append(link);
@@ -192,7 +207,7 @@
       unknown: ['No pudimos reconocer la calle', 'Revisá el nombre completo y la altura. Si están bien, consultanos para verificar la cobertura.'],
       review: ['Necesitamos confirmar esa dirección', 'No podemos resolver la disponibilidad automáticamente para esta dirección. Consultanos y la verificamos.']
     };
-    showResult(...messages[status], status);
+    showResult(...messages[status], status, true, address);
     if (map && bounds) map.fitBounds(bounds);
     if (status !== 'unknown' && status !== 'review') void locate(address, revision);
     else mapStatus.textContent = 'Consultanos para confirmar la dirección y su cobertura.';

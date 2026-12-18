@@ -125,7 +125,7 @@ const plansData = {
   ],
   soloTv: [
     {
-      name: " USITTEL TV",
+      name: "USITTEL TV",
       speed: "Televisión Digital mediante la plataforma SENSA",
       symmetric: false,
       price: "19999",
@@ -158,7 +158,7 @@ const tvOnlyBtn = document.getElementById("tv-only-btn");
 
 // NUEVO: El texto de condiciones se muestra en todos los contenedores a la vez
 
-function createPlanCard(plan, type) {
+function createPlanCard(plan, type, index = 0) {
   const isSoloTvPlan = type === "soloTv";
 
   const formattedPrice = new Intl.NumberFormat("es-AR").format(
@@ -184,16 +184,18 @@ function createPlanCard(plan, type) {
   // Mostrar el enlace de condiciones en internet e internetTv
   let promoHtml = "";
   if (type === "internet" || type === "internetTv") {
+    const detailsId = `promo-details-${type}-${index}`;
     promoHtml = `
   <div class="plan-promo">Promoción: $${formattedPrice} por ${plan.promoMonths || "3"} meses</div>
   <div class="plan-final">${plan.promoFinal || ""}</div>
-  <a href="#" aria-expanded="false" class="promo-toggle-link">Condiciones de la promoción</a>
-  <div class="promo-details hidden">
+  <a href="#${detailsId}" aria-expanded="false" aria-controls="${detailsId}" class="promo-toggle-link">Condiciones de la promoción</a>
+  <div id="${detailsId}" class="promo-details hidden">
     ${plan.promo || ""}
   </div>
     `;
   }
 
+  const planMessage = encodeURIComponent(`Hola, quiero consultar por el plan ${plan.name}.`);
   return `<div class="plan-card h-full border rounded-xl flex flex-col ${plan.popular
     ? "border-blue-500 border-2 relative bg-white"
     : "border-gray-200 bg-white"
@@ -206,7 +208,8 @@ function createPlanCard(plan, type) {
   </div>
   <ul class="space-y-3 text-gray-600 mb-4 flex-grow">${featuresHtml}</ul>
   ${promoHtml}
-  <a href="https://wa.me/5492494060345"
+  <a href="https://wa.me/5492494060345?text=${planMessage}"
+    data-wa-intent="sales"
     target="_blank"
     rel="noopener"
     class="w-full text-center mt-auto bg-green-600 text-white font-semibold py-3 rounded-lg hover:bg-green-700 cta-button flex items-center justify-center gap-2">
@@ -242,8 +245,8 @@ function displayPlans(type) {
 
     planCardsContainer.innerHTML = "";
     if (plansData[type]) {
-      plansData[type].forEach((plan) => {
-        planCardsContainer.innerHTML += createPlanCard(plan, type);
+      plansData[type].forEach((plan, index) => {
+        planCardsContainer.innerHTML += createPlanCard(plan, type, index);
       });
     }
 
@@ -261,17 +264,15 @@ function displayPlans(type) {
   [internetBtn, internetTvBtn, tvOnlyBtn].forEach(button => {
     button.setAttribute('aria-pressed', String(button.classList.contains('active')));
   });
-  // NUEVO: Agrega los event listeners para los toggles de las promociones después de renderizar
+  // Toggle independiente por tarjeta para las condiciones de cada promoción.
   document.querySelectorAll(".promo-toggle-link").forEach((toggle) => {
     toggle.addEventListener("click", (e) => {
       e.preventDefault();
-      document
-        .querySelectorAll(".promo-details")
-        .forEach((detailsContainer) => {
-          detailsContainer.classList.toggle("hidden");
-          const link = detailsContainer.previousElementSibling;
-          link.setAttribute("aria-expanded", String(!detailsContainer.classList.contains("hidden")));
-        });
+      const targetId = toggle.getAttribute("aria-controls");
+      const detailsContainer = targetId ? document.getElementById(targetId) : toggle.nextElementSibling;
+      if (!detailsContainer) return;
+      const isHidden = detailsContainer.classList.toggle("hidden");
+      toggle.setAttribute("aria-expanded", String(!isHidden));
     });
   });
 

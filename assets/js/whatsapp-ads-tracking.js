@@ -1,12 +1,23 @@
 (function () {
   const whatsappConfig = {
     phone: "5492494060345",
-    text: "Hola!",
+    text: "Hola! Quiero consultar cobertura de fibra óptica en Tandil.",
+    messagesBySource: {
+      hero: "Hola! Quiero consultar cobertura de fibra óptica en Tandil.",
+      "plan-fibra-100": "Hola! Quiero consultar por el plan Fibra 100.",
+      "plan-fibra-300": "Hola! Quiero consultar por el plan Fibra 300.",
+      "plan-fibra-500": "Hola! Quiero consultar por el plan Fibra 500.",
+      "plan-1000-megas": "Hola! Quiero consultar por el plan 1000 Megas.",
+      "coverage-card": "Hola! Quiero verificar cobertura en mi domicilio en Tandil.",
+      "final-cta": "Hola! Quiero verificar cobertura y conocer los planes de fibra óptica.",
+      "sticky-mobile": "Hola! Quiero consultar cobertura de fibra óptica en Tandil.",
+    },
   };
 
-  function buildWhatsappUrl() {
+  function buildWhatsappUrl(source) {
+    const message = (source && whatsappConfig.messagesBySource[source]) || whatsappConfig.text;
     return `https://wa.me/${whatsappConfig.phone}?text=${encodeURIComponent(
-      whatsappConfig.text
+      message
     )}`;
   }
 
@@ -27,14 +38,15 @@
   }
 
   function wireWhatsappCtas() {
-    const url = buildWhatsappUrl();
     document.querySelectorAll("[data-whatsapp-cta], a[href^='https://wa.me/5492494060345']").forEach((link) => {
       if (link.dataset.whatsappWired === "true") return;
-      link.setAttribute("href", url);
+      const source = link.getAttribute("data-whatsapp-source") || "dynamic-whatsapp-link";
+      link.setAttribute("href", buildWhatsappUrl(source));
+      if (!link.dataset.waIntent) link.dataset.waIntent = "sales";
       link.setAttribute("target", "_blank");
       link.setAttribute("rel", "noopener");
       link.addEventListener("click", () => {
-        trackWhatsappClick(link.getAttribute("data-whatsapp-source") || "dynamic-whatsapp-link");
+        trackWhatsappClick(source);
       });
       link.dataset.whatsappWired = "true";
     });

@@ -2,7 +2,7 @@
 deployment:
   tasks:
     - export DEPLOYPATH=/home4/usittel/public_html/
-    - /bin/cp .user.ini php.ini index.html home.php "$DEPLOYPATH"
+    - /bin/cp .user.ini php.ini index.html home.php robots.txt sitemap.xml "$DEPLOYPATH"
     - /bin/cp -R assets atencion datos-personales includes internet-fibra-optica-tandil js pages "$DEPLOYPATH"
     - /bin/mkdir -p "$DEPLOYPATH/expo"
     - /bin/cp expo/index.html expo/manifest.webmanifest expo/icon-192.png expo/icon-512.png expo/styles.css expo/settings.js expo/core.js expo/store.js expo/sync.js expo/app.js expo/sw.js expo/online.txt "$DEPLOYPATH/expo/"

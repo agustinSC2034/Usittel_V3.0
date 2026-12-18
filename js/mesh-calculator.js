@@ -49,7 +49,10 @@
     }));
     document.getElementById('recommendation').textContent = recommendation.title;
     document.getElementById('recommendation-subtext').textContent = recommendation.detail;
-    document.getElementById('buy-now').hidden = recommendation.count === 0;
+    const buyNow = document.getElementById('buy-now');
+    buyNow.hidden = recommendation.count === 0;
+    buyNow.href = `https://wa.me/5492494060345?text=${encodeURIComponent(`Hola, hice el test de WiFi Mesh y me recomendó ${recommendation.title}. Quisiera consultar.`)}`;
+    buyNow.dataset.waIntent = 'sales';
     stepsContainer.hidden = true;
     resultScreen.hidden = false;
     progress.textContent = '¡Sugerencia Lista!';

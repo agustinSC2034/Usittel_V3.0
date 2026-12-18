@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /autogestion/
+Disallow: /expo/
+Disallow: /includes/
+Disallow: /scripts/
+Disallow: /tests/
+Disallow: /docs/
+
+Sitemap: https://usittel.com.ar/sitemap.xml

@@ -16,10 +16,11 @@ export function debitBanner() {
   const state = lab() && demo.read();
   const states = lab() && demo.controls ? labStates : customerStates;
   const prefix = lab() && demo.controls ? `Prueba · ID ${demo.id} · ` : '';
+  const action = state ? 'Ver estado' : runtime.debitEnrollment ? 'Ver' : lab() ? 'Adherirme' : 'Solicitar';
   return `<button class="debit-entry" type="button" data-action="debit-open">
     <span class="debit-mark">${icon('repeat')}</span>
     <span><strong>Débito automático</strong><small>${prefix}${state ? e(states[state]) : 'Pagá cada mes con tarjeta de crédito o CBU.'}</small></span>
-    <b>${state ? 'Ver estado' : (lab() || runtime.debitEnrollment) ? 'Adherirme' : 'Solicitar'}${icon('chevron-right')}</b>
+    <b>${action}${icon('chevron-right')}</b>
   </button>`;
 }
 

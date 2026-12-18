@@ -9,6 +9,8 @@ require_once __DIR__.'/Wifi.php';
 require_once __DIR__.'/ServiceRequests.php';
 require_once __DIR__.'/Push.php';
 require_once __DIR__.'/CentralChat.php';
+require_once __DIR__.'/DebitRequests.php';
+require_once __DIR__.'/DebitPortal.php';
 
 function startSession(array $c,string $dir): void {
     ini_set('session.use_strict_mode','1'); ini_set('session.use_only_cookies','1'); ini_set('session.use_trans_sid','0');
@@ -61,18 +63,20 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
     $expected+=['wifi-prepare'=>'POST','wifi-change'=>'POST'];
     $expected+=['request-prepare'=>'POST','request-create'=>'POST','request-refresh'=>'POST','service-requests'=>'GET'];
     $expected+=['push-status'=>'GET','push-register'=>'POST','push-remove'=>'POST'];
-    $expected+=['chat-entry'=>'POST'];
+    $expected+=['chat-entry'=>'POST','debit-status'=>'GET','debit-request'=>'POST'];
+    $expected+=['debit-info'=>'POST','debit-issuer'=>'POST','debit-enroll'=>'POST','debit-cancel'=>'POST'];
     if(!isset($expected[$route])) throw new Failure('NOT_FOUND',404);
     if($method!==$expected[$route]) throw new Failure('METHOD',405);
     $allowedQuery=match($route) {'invoices'=>['offset'],'invoice','invoice-document','payment-receipt'=>['id'],default=>[]};
     if(array_diff(array_keys($_GET),$allowedQuery)) throw new Failure('BAD_REQUEST',400);
     if($route==='bootstrap') {
         $sessionIds=array_map('intval',array_column($_SESSION['authorized_services']??[],'id'));$selected=$_SESSION['selected_ida']??null;
-        jsonReply(['mode'=>$c['mode'],'authenticated'=>isset($_SESSION['ida']),'csrf'=>$_SESSION['csrf'],
+        jsonReply(['debit_requests'=>debitEnabled($c),'mode'=>$c['mode'],'authenticated'=>isset($_SESSION['ida']),'csrf'=>$_SESSION['csrf'],
             'push_enabled'=>pushAllowed($c,(int)($_SESSION['authenticated_ida']??0)),
             'payments_enabled'=>siroServiceEnabled(siroConfig($c),$sessionIds,$selected),
             'phantom_posting_enabled'=>phantomPostingServiceEnabled(phantomPostingConfig($c),$sessionIds,$selected),
-            'payment_history_enabled'=>paymentHistoryEnabledForSession()]+serviceSession());
+            'payment_history_enabled'=>paymentHistoryEnabledForSession(),
+            'debit_enrollment'=>debitPortalEnabled($c,$selected)]+serviceSession());
     }
     if($method==='POST') csrf();
     if($route==='chat-entry') {
@@ -125,7 +129,8 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
             'push_enabled'=>pushAllowed($c,(int)$candidate),
             'payments_enabled'=>siroServiceEnabled(siroConfig($c),$sessionIds,$selected),
             'phantom_posting_enabled'=>phantomPostingServiceEnabled(phantomPostingConfig($c),$sessionIds,$selected),
-            'payment_history_enabled'=>paymentHistoryEnabledForSession()]+serviceSession());
+            'payment_history_enabled'=>paymentHistoryEnabledForSession(),
+            'debit_enrollment'=>debitPortalEnabled($c,$selected)]+serviceSession());
     }
     if(!isset($_SESSION['ida'])) throw new Failure('UNAUTHENTICATED',401);
     if($c['mode']!=='phantom') throw new Failure('DEMO_ONLY',409);
@@ -135,6 +140,17 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
     $ph->scope($ids);$ida=$_SESSION['selected_ida'];
     // A revision is a precondition, never authorization. PHP's session lock serializes selection and reads.
     if(count($ids)>1 && ($_SERVER['HTTP_X_SERVICE_REVISION']??'')!==$_SESSION['service_revision']) throw new Failure('SERVICE_CHANGED',409);
+    if(in_array($route,['debit-info','debit-issuer','debit-enroll','debit-cancel'],true)) {
+        if(!in_array($ida,$ids,true) || !debitPortalEnabled($c,$ida)) throw new Failure('NOT_FOUND',404);
+        if(($_SERVER['HTTP_X_SERVICE_REVISION']??'')!==($_SESSION['service_revision']??null))
+            throw new Failure('SERVICE_CHANGED',409);
+        set_time_limit(210);
+        jsonReply(debitPortal($c,$dir,$ph,$ida,$route,body()));
+    }
+    if($route==='debit-status' || $route==='debit-request') {
+        if(!debitEnabled($c) || !in_array($ida,$ids,true)) throw new Failure('NOT_FOUND',404);
+        jsonReply(debitRequest($dir,$ida,$route==='debit-request'?body():null));
+    }
     $requests=new ServiceRequests(new ServiceRequestStore($dir),new PhantomTickets($ph,$c),$c);
     if($route==='service-requests') jsonReply(['items'=>$requests->list($ida)]);
     if($route==='request-prepare') {
@@ -201,10 +217,11 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
         if(array_keys($b)!==['serviceId'] || !is_string($id) || !preg_match('/^[1-9][0-9]{0,9}$/D',$id)) throw new Failure('BAD_REQUEST',400);
         if(!in_array((int)$id,$ids,true)) throw new Failure('FORBIDDEN',403);
         $_SESSION['selected_ida']=(int)$id;$_SESSION['service_revision']=bin2hex(random_bytes(16));
-        unset($_SESSION['invoice_history'],$_SESSION['wifi_challenge'],$_SESSION['request_challenge']);
+        unset($_SESSION['invoice_history'],$_SESSION['wifi_challenge'],$_SESSION['request_challenge'],$_SESSION['debit_challenge']);
         jsonReply(['payments_enabled'=>siroServiceEnabled(siroConfig($c),$ids,(int)$id),
             'phantom_posting_enabled'=>phantomPostingServiceEnabled(phantomPostingConfig($c),$ids,(int)$id),
-            'payment_history_enabled'=>paymentHistoryEnabledForSession()]+serviceSession());
+            'payment_history_enabled'=>paymentHistoryEnabledForSession(),
+            'debit_enrollment'=>debitPortalEnabled($c,(int)$id)]+serviceSession());
     }
     if(in_array($route,['payment-history','payment-receipt'],true)) {
         if($paymentHistory===null) throw new Failure('PAYMENT_HISTORY_DISABLED',409);

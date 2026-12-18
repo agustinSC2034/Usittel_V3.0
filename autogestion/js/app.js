@@ -91,7 +91,14 @@ function render() {
     });
   }
   document.title = `Mi USITTEL · ${routes.find(([id]) => id === route)?.[1] || 'Ingresar'}`;
-  if (changed) { window.scrollTo(0, 0); app.querySelector('h1')?.focus({ preventScroll: true }); }
+  const returning = history.state?.debitReturn;
+  if (returning && authenticated && !runtime.loading && !runtime.error && returning.id === runtime.selectedServiceId) {
+    const state = {...history.state};
+    delete state.debitReturn;
+    history.replaceState(state, '');
+    window.scrollTo(0, returning.y);
+    app.querySelector('[data-action="debit-open"]')?.focus({preventScroll:true});
+  } else if (changed) { window.scrollTo(0, 0); app.querySelector('h1')?.focus({ preventScroll: true }); }
 }
 function getInvoice(id) { return invoices.find(item => item.id === id); }
 function invoiceDialog(item, receipt = false) {

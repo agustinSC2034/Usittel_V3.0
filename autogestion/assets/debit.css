@@ -58,3 +58,12 @@
 .debit-card #cases .debit-choice button { padding: 11px 3px; }
 .debit-back { display: block; text-align: center; color: var(--green-hover); font-weight: 600; font-size: 14px; padding: 10px 0; margin-top: 18px; }
 .debit-back:hover { text-decoration: underline; }
+
+.debit-screen { display:block; padding:0; }
+dialog.debit-card { position:fixed; inset:0; margin:auto; color:var(--ink); max-height:calc(100dvh - 48px); overflow:auto; }
+dialog.debit-card::backdrop { background:rgb(19 38 48 / 19%); backdrop-filter:blur(3px); }
+#debit-close { position:absolute; top:12px; right:12px; width:42px; height:42px; border:0; border-radius:50%; background:#f2f5f4; color:#28403d; font:26px/1 sans-serif; cursor:pointer; }
+@media (max-width:760px) {
+  #billing-background { display:none; }
+  dialog.debit-card { width:100%; max-width:none; height:100dvh; max-height:none; margin:0; border:0; border-radius:0; padding: max(24px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom)); box-sizing:border-box; }
+}

@@ -183,6 +183,36 @@ async function load() {
   } finally { lock(false); }
 }
 
+const modal = document.querySelector('dialog.debit-card');
+modal.showModal();
+let originView = null;
+try {
+  const saved = JSON.parse(sessionStorage.getItem('debit-navigation'));
+  sessionStorage.removeItem('debit-navigation');
+  if (saved?.id === location.hash.slice(1) && Date.now()-saved.time < 60000) originView = saved;
+} catch {}
+const fromPortal = history.length > 1 && Boolean(originView);
+function closeForm() {
+  if (fromPortal) history.back();
+  else location.assign(back.href);
+}
+document.querySelector('#debit-close').onclick = closeForm;
+modal.oncancel = event => { event.preventDefault(); closeForm(); };
+back.onclick = event => { if (fromPortal) { event.preventDefault(); closeForm(); } };
+
+async function renderBillingBackground(session) {
+  if (!matchMedia('(min-width: 761px)').matches) return;
+  const [{shell}, {billing}, data] = await Promise.all([
+    import('./components.js'), import('./views.js'), import('./data.js')
+  ]);
+  await data.initialize(session.mode);
+  Object.assign(data.runtime, {services:session.services || [], selectedServiceId:session.selectedServiceId,
+    paymentsEnabled:session.payments_enabled, debitEnrollment:true});
+  data.applyOverview(await request('overview'));
+  document.querySelector('#billing-background').innerHTML = shell('facturas',billing());
+  if (originView) window.scrollTo(0,originView.y);
+}
+
 async function boot() {
   try {
     const session = await request('bootstrap');
@@ -221,6 +251,7 @@ async function boot() {
       if (location.protocol !== 'https:' || session.mode !== 'phantom' || !session.selectedServiceId ||
         session.selectedServiceId !== location.hash.slice(1)) throw new Error();
       service.textContent = 'Servicio ' + session.selectedServiceId;
+      void renderBillingBackground(session).catch(() => {});
       await load();
     }
   } catch {

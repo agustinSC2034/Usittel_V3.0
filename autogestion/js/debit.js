@@ -30,6 +30,8 @@ export async function openDebit(dialog, openDialog) {
     if (runtime.debitSandbox) target.searchParams.set('prueba', demo.id);
     // Used only to detect changed service selection after navigation.
     else target.hash = String(runtime.selectedServiceId);
+    try { sessionStorage.setItem('debit-navigation', JSON.stringify({id:String(runtime.selectedServiceId),time:Date.now(),y:scrollY})); } catch {}
+    history.replaceState({...history.state, debitReturn: {y: scrollY, id: runtime.selectedServiceId}}, '');
     location.assign(target);
     return;
   }

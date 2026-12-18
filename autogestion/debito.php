@@ -18,16 +18,18 @@ header('Content-Type: text/html; charset=utf-8');
   <link rel="icon" href="assets/favicon.png">
   <link rel="stylesheet" href="assets/app.css">
   <link rel="stylesheet" href="assets/debit.css">
-  <script type="module" src="js/debit-entry.js?v=20261217-general"></script>
+  <script type="module" src="js/debit-entry.js?v=20261217-modal"></script>
 </head>
 <body class="debit-screen">
-  <main class="debit-card">
+  <div id="billing-background" aria-hidden="true" inert></div>
+  <dialog class="debit-card" aria-labelledby="debit-title">
+    <button type="button" id="debit-close" aria-label="Cerrar y volver" autofocus>×</button>
     <img src="assets/usittel-logo.png" width="123" height="33" alt="USITTEL">
-    <h1>Débito automático</h1>
+    <h1 id="debit-title">Débito automático</h1>
     <p class="debit-address" id="service"></p>
     <div id="cases" hidden></div>
     <div tabindex="-1" class="debit-box" id="flow" aria-live="polite">Consultando tu adhesión…</div>
     <a class="debit-back" id="return" href="./#/facturas">Volver a Facturas</a>
-  </main>
+  </dialog>
 </body>
 </html>

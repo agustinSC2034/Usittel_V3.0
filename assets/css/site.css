@@ -69,6 +69,8 @@ html { scroll-behavior: smooth; scroll-padding-top: 104px; }
 }
 .site-chat-panel[hidden] { display: none !important; }
 .site-chat-panel central-chat { display: block; width: 100%; height: 100%; }
+.site-chat-status { padding: 3.5rem 1.25rem 1rem; }
+.site-chat-status a { text-decoration: underline; }
 .site-chat-close {
   position: absolute; top: 11px; right: 11px; z-index: 2;
   display: inline-flex; width: 34px; height: 34px; align-items: center; justify-content: center;

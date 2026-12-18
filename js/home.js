@@ -4,7 +4,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   // Load only the visible hero photo; later slides are requested as needed.
   const hero = document.getElementById("hero-container");
-  const photos = [1, 2, 4, 5, 6, 8, 10].map(n => `assets/img/hero/web/hero_final_${n}.webp`);
+  const photos = [1, 2, 4, 5, 6, 8, 10];
   const stage = document.getElementById("hero-carousel-container");
   const slides = [stage.firstElementChild];
   let current = 0, timer;
@@ -26,9 +26,14 @@ document.addEventListener("DOMContentLoaded", () => {
       const img = new Image();
       img.alt = "";
       img.decoding = "async";
-      img.src = photos[index];
-      picture.append(img);
+      const mobile = document.createElement("source");
+      mobile.media = "(max-width: 900px)";
+      mobile.srcset = `assets/img/hero/mobile/hero_slide_${photos[index]}.webp`;
+      // Install the source before assigning the fallback, so phones never
+      // request the desktop photo for a newly created slide.
+      picture.append(mobile, img);
       stage.append(picture);
+      img.src = `assets/img/hero/web/hero_final_${photos[index]}.webp`;
       slides[index] = picture;
     }
     try { await slides[index].querySelector("img").decode(); } catch { return; }

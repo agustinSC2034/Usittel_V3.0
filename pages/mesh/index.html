@@ -29,8 +29,8 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="../../assets/css/tailwind.output.css"><link rel="stylesheet" href="../../assets/css/site.css"><link rel="stylesheet" href="../../assets/css/public-pages.css"><link rel="stylesheet" href="../../assets/css/product-pages.css">
-<script src="../../js/site.js" defer></script><script src="../../js/site-tracking.js" defer></script><script src="../../js/product-pages.js" defer></script><script src="../../js/mesh-calculator.js" defer></script>
+<link rel="stylesheet" href="../../assets/css/tailwind.output.css?v=c4a6fc68bcca"><link rel="stylesheet" href="../../assets/css/site.css?v=9d9f1db4054d"><link rel="stylesheet" href="../../assets/css/public-pages.css?v=ecef594f4d87"><link rel="stylesheet" href="../../assets/css/product-pages.css?v=291595fd6ddc">
+<script src="../../js/site.js?v=ed7e079cee75" defer></script><script src="../../js/site-tracking.js?v=fe0eefd5ba8a" defer></script><script src="../../js/product-pages.js?v=b09d0402e863" defer></script><script src="../../js/mesh-calculator.js?v=897cdc59e72d" defer></script>
 </head>
 <body class="public-page product-page mesh-page"><a class="skip-link" href="#main-content">Ir al contenido</a>
 <header class="navbar-section">
@@ -756,7 +756,12 @@
     <button id="site-chat-close" class="site-chat-close" type="button" aria-label="Cerrar chat" title="Cerrar chat">
       <span aria-hidden="true">&times;</span>
     </button>
-    <central-chat channel-key="wiOT-40q9iiyNBb8NahcAg|ARJ8mfWz1uK0DB5HqIBDTQ" locale="es" mode="fill-container"></central-chat>
+    <div id="site-chat-status" class="site-chat-status" role="status">
+      <p id="site-chat-message">Cargando el chat…</p>
+      <a id="site-chat-fallback" href="https://wa.me/5492494060345" target="_blank"
+        rel="noopener noreferrer" data-wa-intent="support" hidden>Contactanos por WhatsApp</a>
+    </div>
+    <central-chat hidden channel-key="wiOT-40q9iiyNBb8NahcAg|ARJ8mfWz1uK0DB5HqIBDTQ" locale="es" mode="fill-container"></central-chat>
   </section>
   <button id="site-chat-launcher" class="site-chat-launcher" type="button"
     aria-label="Abrir chat de USITTEL" aria-controls="site-chat-panel" aria-expanded="false" title="Abrir chat">
@@ -766,8 +771,7 @@
     </svg>
     <span class="sr-only">Chat</span>
   </button>
-  <script src="https://web.central.chat/widget/core.js"></script>
-  <script src="../../js/site-chat.js"></script>
+  <script src="../../js/site-chat.js?v=85db1b72ff4e" defer></script>
   <!-- CENTRAL_CHAT_END -->
 </body>
 </html>

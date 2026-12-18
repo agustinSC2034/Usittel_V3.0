@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" href="assets/icons/usittel-logo.png">
 
   <!-- Tailwind CSS (build de producción) -->
-  <link rel="stylesheet" href="assets/css/tailwind.output.css">
+  <link rel="stylesheet" href="assets/css/tailwind.output.css?v=c4a6fc68bcca">
 
   <!-- Typography shared across the renewed home -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -147,13 +147,13 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="assets/css/site.css">
-  <link rel="stylesheet" href="assets/css/home.css">
-  <script src="js/site.js" defer></script>
-  <script src="js/home.js" defer></script>
-  <script src="js/home-plans.js" defer></script>
-  <link rel="stylesheet" href="assets/css/coverage.css">
-  <script src="js/office-map.js" defer></script>
+  <link rel="stylesheet" href="assets/css/site.css?v=9d9f1db4054d">
+  <link rel="stylesheet" href="assets/css/home.css?v=f001b8e4f8cd">
+  <script src="js/site.js?v=ed7e079cee75" defer></script>
+  <script src="js/home.js?v=ba34fc5fa559" defer></script>
+  <script src="js/home-plans.js?v=ae8c25ac97c4" defer></script>
+  <link rel="stylesheet" href="assets/css/coverage.css?v=fedbc76e3f43">
+  <script src="js/office-map.js?v=2dc627c4805f" defer></script>
 </head>
 
 <body class="public-page home-page text-gray-800">
@@ -823,7 +823,12 @@
     <button id="site-chat-close" class="site-chat-close" type="button" aria-label="Cerrar chat" title="Cerrar chat">
       <span aria-hidden="true">&times;</span>
     </button>
-    <central-chat channel-key="wiOT-40q9iiyNBb8NahcAg|ARJ8mfWz1uK0DB5HqIBDTQ" locale="es" mode="fill-container"></central-chat>
+    <div id="site-chat-status" class="site-chat-status" role="status">
+      <p id="site-chat-message">Cargando el chat…</p>
+      <a id="site-chat-fallback" href="https://wa.me/5492494060345" target="_blank"
+        rel="noopener noreferrer" data-wa-intent="support" hidden>Contactanos por WhatsApp</a>
+    </div>
+    <central-chat hidden channel-key="wiOT-40q9iiyNBb8NahcAg|ARJ8mfWz1uK0DB5HqIBDTQ" locale="es" mode="fill-container"></central-chat>
   </section>
   <button id="site-chat-launcher" class="site-chat-launcher" type="button"
     aria-label="Abrir chat de USITTEL" aria-controls="site-chat-panel" aria-expanded="false" title="Abrir chat">
@@ -833,18 +838,17 @@
     </svg>
     <span class="sr-only">Chat</span>
   </button>
-  <script src="https://web.central.chat/widget/core.js"></script>
-  <script src="js/site-chat.js"></script>
+  <script src="js/site-chat.js?v=85db1b72ff4e" defer></script>
   <!-- CENTRAL_CHAT_END -->
 
   <!-- Validador de Cobertura -->
-  <script src="js/coverage-data.js"></script>
-  <script src="js/coverage-core.js"></script>
-  <script src="js/coverage-validator.js"></script>
+  <script src="js/coverage-data.js?v=1f8a4b3554d0" defer></script>
+  <script src="js/coverage-core.js?v=4125bd5e8690" defer></script>
+  <script src="js/coverage-validator.js?v=7900451ead57" defer></script>
 
   <!-- Google Ads conversion tracking for WhatsApp -->
 
-  <script src="js/site-tracking.js" defer></script>
+  <script src="js/site-tracking.js?v=fe0eefd5ba8a" defer></script>
 </body>
 
 </html>

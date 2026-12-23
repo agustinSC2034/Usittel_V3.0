@@ -83,6 +83,17 @@ export function invoiceActions(item) {
 }
 export function invoiceTable(items, full = false) {
   if (!items.length) return `<p class="muted">${runtime.warnings.includes('INVOICES_UNAVAILABLE') ? 'Facturas no disponibles en este momento.' : 'No hay facturas para mostrar.'}</p>`;
-  return `<div class="invoice-table ${full ? 'invoice-table-full' : 'invoice-table-preview'}" role="table" aria-label="${full ? 'Facturas y comprobantes' : 'Últimas facturas'}"><div class="invoice-head" role="row"><span role="columnheader">Período</span><span role="columnheader">Importe</span>${full ? '<span role="columnheader">Vencimiento</span>' : ''}<span role="columnheader">Estado</span>${full ? '<span role="columnheader">Acciones</span>' : ''}</div>${items.map(item => { const visible = invoiceVisibleStatus(item); return `<div class="invoice-row" role="row"><span class="invoice-period" role="cell">${escapeHTML(item.period)}</span><span class="invoice-amount" role="cell">${money(item.amount)}</span>${full ? `<span class="invoice-due" role="cell"><span class="mobile-only">Vence el </span>${escapeHTML(item.due)}</span>` : ''}<span class="invoice-status" role="cell">${status(visible.label)}${full && visible.hint ? `<small>${escapeHTML(visible.hint)}</small>` : ''}</span>${full ? `<div class="invoice-action-cell" role="cell">${invoiceActions(item)}</div>` : ''}</div>`; }).join('')}</div>`;
+  const rows = items.map(item => {
+    const visible = invoiceVisibleStatus(item);
+    const hint = full ? escapeHTML(visible.hint) : '';
+    return `<div class="invoice-row" role="row">
+      <span class="invoice-period" role="cell">${escapeHTML(item.period)}</span>
+      <span class="invoice-amount" role="cell">${money(item.amount)}</span>
+      ${full ? `<span class="invoice-due" role="cell"><span class="mobile-only">Vence el </span>${escapeHTML(item.due)}</span>` : ''}
+      <span class="invoice-status" role="cell">${status(visible.label)}${hint ? `<small>${hint}</small>` : ''}</span>
+      ${full ? `<div class="invoice-action-cell" role="cell">${hint ? `<p class="invoice-mobile-hint">${hint}</p>` : ''}${invoiceActions(item)}</div>` : ''}
+    </div>`;
+  }).join('');
+  return `<div class="invoice-table ${full ? 'invoice-table-full' : 'invoice-table-preview'}" role="table" aria-label="${full ? 'Facturas y comprobantes' : 'Últimas facturas'}"><div class="invoice-head" role="row"><span role="columnheader">Período</span><span role="columnheader">Importe</span>${full ? '<span role="columnheader">Vencimiento</span>' : ''}<span role="columnheader">Estado</span>${full ? '<span role="columnheader">Acciones</span>' : ''}</div>${rows}</div>`;
 }
 export const sectionLink = (label, actionName, symbol = 'chevron-right') => `<button type="button" class="list-link" data-action="${actionName}"><span>${label}</span>${icon(symbol)}</button>`;

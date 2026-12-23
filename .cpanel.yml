@@ -2,6 +2,8 @@
 deployment:
   tasks:
     - export DEPLOYPATH=/home4/usittel/public_html/
+    - /bin/mkdir -p "$DEPLOYPATH/usittel-pagos-panel"
+    - /bin/cp usittel-pagos-panel/monitor.php usittel-pagos-panel/index.php "$DEPLOYPATH/usittel-pagos-panel/"
     - /bin/cp .user.ini php.ini index.html home.php robots.txt sitemap.xml "$DEPLOYPATH"
     - /bin/cp -R assets atencion datos-personales includes internet-fibra-optica-tandil js pages "$DEPLOYPATH"
     - /bin/mkdir -p "$DEPLOYPATH/expo"

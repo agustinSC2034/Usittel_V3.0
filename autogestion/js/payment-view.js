@@ -18,9 +18,14 @@ export function paymentStatusBanner() {
   if (focus.fromReturn && attempt.state !== 'CONFIRMED') {
     const title = focus.checking ? 'Verificando tu pago…' : 'Todavía no pudimos confirmar tu pago';
     const reference = String(attempt.attempt_id).slice(0, 10);
-    const detail = focus.checking ? 'Esta pantalla se actualiza sola. No vuelvas a pagar esta factura.' :
-      `No vuelvas a pagar esta factura. Si necesitás ayuda, indicá a Soporte la referencia ${reference}.`;
-    return `<div role="status">${operationAlert('info', title, detail)}</div>`;
+    const detail = focus.checking ? 'Esta pantalla se actualiza sola. Si ya pagaste, no vuelvas a pagar.' :
+      `Si ya pagaste, no vuelvas a pagar. Si necesitás ayuda, indicá a Soporte la referencia ${reference}.`;
+    const unfinished = attempt.can_resume === true && ['PENDING', 'UNCONFIRMED'].includes(attempt.state)
+      ? `<details class="payment-recovery"><summary>¿Saliste de SIRO sin pagar?</summary>
+          <p>Continuá solo si no enviaste el pago. Si tenés dudas, consultá tus movimientos.</p>
+          ${button('Volver a SIRO', 'payment-resume', { secondary: true, attrs: `data-attempt="${e(attempt.attempt_id)}"` })}
+        </details>` : '';
+    return `<div role="status">${operationAlert('info', title, detail)}</div>${unfinished}`;
   }
   if (canResumePayment(attempt)) return operationAlert('info', 'Podés retomar tu pago', `${pendingAccreditationNotice} Si no completaste el pago, podés continuar desde la factura.`);
   if (attempt.state !== 'CONFIRMED') return operationAlert('warning', 'Estamos verificando tu pago', 'Por favor, aguardá unos minutos mientras actualizamos el estado de tu cuenta. No vuelvas a pagar esta factura por ahora.');

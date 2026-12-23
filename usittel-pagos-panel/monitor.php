@@ -49,6 +49,8 @@ function creationFailures(string $path): array {
 
 function reason(array $a): string {
     $code=$a['check_reason']??'';
+    if ($code==='BIN_ERROR') return 'Error de BIN informado por SIRO';
+    if ($a['state']==='CONFIRMED' && isset($a['auto_checked'])) return 'Confirmado por SIRO · consulta automática';
     if ($a['state']==='CONFIRMED') return ($a['accreditation_state']??'')==='SETTLED'?'Factura registrada como pagada':'SIRO confirmó · acreditación sin verificar';
     if ($code==='VERIFIED_BIN_REJECTED') return 'SIRO rechazó el BIN de la tarjeta';
     if ($a['state']==='REJECTED') return 'SIRO rechazó sin detalle registrado';
@@ -86,6 +88,23 @@ function applyChecks(array &$data,array $checks): int {
         $added++;
     }
     return $added;
+}
+
+function attemptKey(array $a): string {
+    return hash('sha256',json_encode([$a['attempt_id'],$a['ida'],$a['idt'],$a['cents'],$a['created_at'],
+        $a['receipt'],$a['reference'],$a['cpe'],$a['hash']],JSON_THROW_ON_ERROR));
+}
+
+function overlayStatus(array &$data,array $snapshot): void {
+    if (($snapshot['version']??null)!==1 || !is_array($snapshot['items']??null)) throw new \RuntimeException;
+    foreach ($snapshot['items'] as $id=>$entry) {
+        $a=$data['attempts'][$id]??null;
+        if (!$a || !in_array($a['state'],['CREATING','PENDING','UNCONFIRMED'],true)
+            || ($entry['key']??null)!==attemptKey($a)
+            || !in_array($entry['state']??null,['CONFIRMED','REJECTED','CANCELLED','PENDING','UNCONFIRMED'],true)) continue;
+        if ($entry['state']!=='CONFIRMED' && ($a['checked_at']??0)>$entry['time']) continue;
+        $data['attempts'][$id]=['state'=>$entry['state'],'check_reason'=>$entry['reason'],'auto_checked'=>$entry['time']]+$a;
+    }
 }
 
 function report(array $data,int $days,string $filter,string $search,int $page,array $failures=[]): array {

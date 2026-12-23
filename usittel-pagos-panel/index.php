@@ -49,6 +49,14 @@ if ($auth) {
         $data=json_decode(file_get_contents($file),true,64,JSON_THROW_ON_ERROR);
         $extra=dirname(__DIR__,2).'/mi-usittel-private/panel-confirmados-20261223.json';
         if (is_file($extra)) applyChecks($data,json_decode(file_get_contents($extra),true,8,JSON_THROW_ON_ERROR));
+        $sync=null;
+        try {
+            $pathSync=dirname(__DIR__,2).'/mi-usittel-private/panel-siro.json';
+            if (is_file($pathSync)) {
+                $sync=json_decode(file_get_contents($pathSync),true,16,JSON_THROW_ON_ERROR);
+                overlayStatus($data,$sync);
+            }
+        } catch (\Throwable) { $sync=null; }
         $d=report($data,$days,$filter,$search,(int)($_GET['page']??1),
             creationFailures(dirname(__DIR__).'/autogestion/error_log'));
     } catch (\Throwable){http_response_code(503);$error='No se pudo leer el registro. Probá actualizar en unos minutos.';}
@@ -105,6 +113,30 @@ $colors=['Confirmado'=>'#008567','Rechazado'=>'#cb4343','Cancelado'=>'#758493','
 ?>
 <div class="line"><div><h1>Pagos de Mi USITTEL</h1><p>Inicio del intento · Argentina · Actualizado <?=date('d/m H:i')?></p></div>
 <form><select aria-label="Período" name="days"><?php foreach([1,7,30,90] as $v):?><option value="<?=$v?>" <?=$v===$days?'selected':''?>><?=$v===1?'Hoy':"Últimos $v días"?></option><?php endforeach?></select><button>Actualizar</button></form></div>
+<p role="status" style="margin-top:12px">
+<?php if (!$sync || ($sync['time']??0)<time()-900): ?>
+<strong>Sin actualización automática reciente.</strong> Se muestran los últimos datos disponibles.
+<?php else: ?>
+<i style="background:<?=$sync['errors']?'#bc7306':'#008567'?>"></i>Control automático cada 5 min · Última ejecución <?=date('H:i',$sync['time'])?>
+<?php if ($sync['lastQuery']): ?> · Última consulta a SIRO <?=date('d/m H:i',$sync['lastQuery'])?><?php endif?>
+<?php if ($sync['errors']): ?> · <?=$sync['errors']?> consultas con error<?php endif?>
+<?php if ($sync['remaining']): ?> · <?=$sync['remaining']?> en cola<?php endif?>
+<?php endif?>
+</p>
+<script nonce="<?=$script?>">
+// Reload only an idle dashboard. Keep filters and avoid interrupting a search.
+document.addEventListener('DOMContentLoaded',()=>{
+const loadedAt=Date.now();
+const fields=[...document.querySelectorAll('input,select')].map(field=>[field,field.value]);
+function refreshDashboard(){
+  if(document.hidden || Date.now()-loadedAt<300000 || document.querySelector('details[open],input:focus,select:focus')) return;
+  if(fields.some(([field,value])=>field.value!==value)) return;
+  window.location.reload();
+}
+setInterval(refreshDashboard,30000);
+document.addEventListener('visibilitychange',refreshDashboard);
+});
+</script>
 <div class="cards">
 <article>Conversión por factura<strong><?=$bills?number_format(100*$completed/$bills,1,',','.').'%':'—'?></strong><small><?=$completed?> de <?=$bills?> confirmadas</small></article>
 <article>Servicios que iniciaron<strong><?=$services?></strong><small><?=$paid?> con algún pago confirmado</small></article>
@@ -184,5 +216,5 @@ $before=100*$phases[0][1]/$phases[0][0];$after=100*$phases[1][1]/$phases[1][0];?
 <?php endforeach?></tbody></table>
 <div class="line"><p><?=$total?"Página $page de $pages":'Sin resultados para estos filtros.'?></p>
 <?php foreach([-1=>'Anterior',1=>'Siguiente'] as $delta=>$label) if ($page+$delta>0 && $page+$delta<=$pages):?><a href="?<?=esc(http_build_query(['days'=>$days,'q'=>$search,'status'=>$filter,'page'=>$page+$delta]))?>"><?=$label?></a><?php endif?></div></section>
-<p>Se cuentan intentos registrados por Mi USITTEL en el período. Una factura con varios intentos cuenta una sola vez para la conversión. Confirmado significa que SIRO informó éxito. Incluye 23 confirmaciones recuperadas de SIRO el 23/12/2026 cuando corresponden al período. Otros intentos pueden quedar pendientes si el cliente no vuelve al portal. No incluye errores anteriores al registro del intento ni otros canales de pago.</p>
+<p>Se cuentan intentos registrados por Mi USITTEL en el período. Una factura con varios intentos cuenta una sola vez para la conversión. Confirmado significa que SIRO informó éxito. Incluye 23 confirmaciones recuperadas de SIRO el 23/12/2026 cuando corresponden al período. Las consultas automáticas son de solo lectura. Se priorizan los intentos recientes y se espacian las consultas de los antiguos hasta los 90 días. No incluye errores anteriores al registro del intento ni otros canales de pago.</p>
 <?php endif?></main></html>

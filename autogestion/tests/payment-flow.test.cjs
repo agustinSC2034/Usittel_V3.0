@@ -17,14 +17,14 @@ const assert=require('node:assert/strict');
  let current=true;updates=0;await resolvePaymentFlow([attempt('PENDING')],{request:async()=>{current=false;return attempt();},isCurrent:()=>current,onUpdate:()=>updates++});assert.equal(updates,0);count++;
  runtime.mode='phantom';runtime.paymentsEnabled=true;runtime.selectedServiceId='1';runtime.paymentFocus={attemptId:id,serviceId:'1'};runtime.paymentHistoryItems=[];
  runtime.paymentItems=[attempt()];
- assert.match(paymentStatusBanner(),/Pago confirmado · Acreditación en proceso/);assert.match(paymentStatusBanner(),/48 horas hábiles/);assert.match(paymentPanel(),/Acreditación en proceso/);
+ assert.match(paymentStatusBanner(),/Pago confirmado/);assert.match(paymentStatusBanner(),/121.*1 y 2 días hábiles/);assert.match(paymentPanel(),/Acreditación en proceso/);
  assert.match(invoicePayButton({id:'123'}),/disabled/);assert.match(invoiceVisibleStatus({id:'123',status:'Pendiente'}).hint,/Acreditación en proceso/);count++;
  runtime.paymentFocus=null;assert.match(paymentPanel(),/Acreditación en proceso/);count++;
  runtime.paymentItems=[attempt('CONFIRMED',{accreditation_state:'SETTLED'})];runtime.paymentFocus={attemptId:id,serviceId:'1'};
  assert.match(paymentStatusBanner(),/Factura saldada/);assert.equal(invoiceVisibleStatus({id:'123',status:'Pendiente'}).label,'Pagada');count++;
  // Legacy direct posting is not evidence that the current invoice is still settled.
  runtime.paymentItems=[attempt('CONFIRMED',{phantom_payment_posted:true,phantom_posting_state:'POSTED'})];
- assert.equal(invoiceVisibleStatus({id:'123',status:'Pendiente'}).label,'Pago confirmado');assert.match(paymentStatusBanner(),/Acreditación en proceso/);count++;
+ assert.equal(invoiceVisibleStatus({id:'123',status:'Pendiente'}).label,'Pago confirmado');assert.match(paymentStatusBanner(),/Pago confirmado/);count++;
  const invoice={id:'123',status:'Pendiente'};
  runtime.paymentItems=[attempt('PENDING',{can_resume:true})];
  runtime.paymentFocus={attemptId:id,serviceId:'1',fromReturn:true,checking:true};
@@ -35,6 +35,10 @@ const assert=require('node:assert/strict');
  runtime.paymentFocus.checking=false;
  for(const state of ['PENDING','UNCONFIRMED']) {
    runtime.paymentItems=[attempt(state,{can_resume:true})];
+   assert.match(invoicePayButton(invoice),/Consultar estado/);
+   assert.equal(invoiceVisibleStatus(invoice).label,'En verificación');
+   assert.doesNotMatch(paymentStatusBanner()+paymentPanel()+invoicePayButton(invoice),/retomar|payment-resume|Pago confirmado/i);
+   runtime.paymentFocus.fromReturn=false;
    assert.match(invoicePayButton(invoice),/Retomar pago/);
    assert.match(invoicePayButton(invoice),/data-action="payment-resume"/);
    assert.match(invoicePayButton(invoice),new RegExp(`data-attempt="${id}"`));
@@ -42,6 +46,7 @@ const assert=require('node:assert/strict');
    for(const view of [paymentStatusBanner(),paymentPanel()]) {
      assert.match(view,/Si ya pagaste, no vuelvas a pagar\. El pago puede demorar en aparecer en tu estado de cuenta\./);
    }
+   runtime.paymentFocus.fromReturn=true;
  }
  runtime.paymentItems=[attempt('UNCONFIRMED',{can_resume:false})];
  assert.equal(invoiceVisibleStatus(invoice).label,'En verificación');
@@ -53,7 +58,7 @@ const assert=require('node:assert/strict');
  }
  runtime.paymentItems=[attempt('CONFIRMED')];
  assert.equal(invoiceVisibleStatus(invoice).label,'Pago confirmado');
- assert.match(paymentStatusBanner(),/Acreditación en proceso/);
+ assert.match(paymentStatusBanner(),/Pago confirmado/);
  count++;
  runtime.selectedServiceId='2';assert.equal(paymentStatusBanner(),'');count++;
  applyOverview({customer:{},invoices:{items:[],nextOffset:null,endReached:true},account:{debt:121,credit:2.35},warnings:[]});

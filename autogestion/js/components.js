@@ -15,7 +15,9 @@ export function operationAlert(tone, title, description = '') {
 }
 const confirmedAttempt = item => runtime.mode === 'phantom' ? runtime.paymentItems.find(a => a.idt === item.id && a.state === 'CONFIRMED') : null;
 const activePaymentAttempt = item => runtime.mode === 'phantom' ? confirmedAttempt(item) || runtime.paymentItems.find(a => a.idt === item.id && !['CANCELLED','REJECTED'].includes(a.state)) || runtime.paymentItems.find(a => a.idt === item.id) : null;
-export const canResumePayment = attempt => ['PENDING', 'UNCONFIRMED'].includes(attempt?.state) && attempt.can_resume === true;
+export const canResumePayment = attempt => ['PENDING', 'UNCONFIRMED'].includes(attempt?.state) && attempt.can_resume === true &&
+  !(runtime.paymentFocus?.fromReturn && runtime.paymentFocus.serviceId === String(runtime.selectedServiceId) &&
+    runtime.paymentFocus.attemptId === attempt.attempt_id);
 function returnedPayment(item) {
   const focus = runtime.paymentFocus;
   if (!focus?.fromReturn || focus.serviceId !== String(runtime.selectedServiceId) || item.status === 'Pagada' || confirmedAttempt(item)) return null;
@@ -23,7 +25,7 @@ function returnedPayment(item) {
 }
 export function invoiceVisibleStatus(item) {
   const returned = returnedPayment(item);
-  if (returned && (runtime.paymentFocus.checking || !canResumePayment(returned))) {
+  if (returned) {
     return { label: 'En verificación', hint: 'No vuelvas a pagar esta factura.' };
   }
   const attempt = confirmedAttempt(item);
@@ -55,9 +57,6 @@ export function invoicePayButton(item, attrs = '') {
   const returned = returnedPayment(item);
   if (returned) {
     if (runtime.paymentFocus.checking) return '<button type="button" class="button" disabled aria-busy="true">Verificando pago…</button>';
-    if (canResumePayment(returned)) {
-      return button('Retomar pago', 'payment-resume', { iconName: 'external-link', attrs: `data-attempt="${escapeHTML(returned.attempt_id)}" ${attrs} ${runtime.paymentsEnabled ? '' : 'disabled'}` });
-    }
     return button('Consultar estado', 'payment-check', { attrs: `data-attempt="${escapeHTML(returned.attempt_id)}" ${attrs}` });
   }
   const real = runtime.mode === 'phantom';

@@ -26,11 +26,16 @@ let authenticated = false;
 let paymentBusy = false;
 let paymentRefresh = 0;
 let retryTimer;
+let returnListRetries = 0;
 let historyLoading = null;
 let serviceBusy = false;
 // Navigation hint only; authorization and all outcome checks remain on the server.
-let returnAttempt = paymentReturnAttempt(location.hash);
-if (returnAttempt) { runtime.billingView = 'invoices'; history.replaceState(null, '', '#/facturas'); }
+let returnAttempt = paymentReturnAttempt(location.hash) ||
+  (resumeBilling && /^[a-f0-9]{32}$/.test(history.state?.paymentReturn) ? history.state.paymentReturn : null);
+if (returnAttempt) {
+  runtime.billingView = 'invoices';
+  history.replaceState({ ...history.state, paymentReturn: returnAttempt }, '', '#/facturas');
+}
 function applyServices(data) {
   if (typeof data.debit_enrollment === 'boolean') runtime.debitEnrollment = data.debit_enrollment;
   runtime.debitSandbox = data.debit_sandbox === true && data.mode === 'demo' && location.host === '127.0.0.1:4197';
@@ -78,8 +83,8 @@ function render() {
   else if (route === 'login' || !views[route]) route = 'inicio';
   if (location.hash !== `#/${route}`) history.replaceState(null, '', `#/${route}`);
   const changed = activeRoute !== route;
-  if (activeRoute === 'facturas' && route !== 'facturas') runtime.paymentFocus = null;
   activeRoute = route;
+  if (changed && route === 'facturas' && runtime.paymentFocus?.fromReturn) schedulePaymentCheck();
   const notice = runtime.warnings.length ? '<p class="demo-notice" role="status">Parte de la información no está disponible o requiere revisión. El saldo de cuenta y el estado de cada factura pueden diferir.</p>' : '';
   const locatingPayment = returnAttempt && route === 'facturas' && !runtime.paymentFocus && runtime.paymentsEnabled;
   const waitingMessage = '<p role="status">Verificando tu pago… No vuelvas a pagar esta factura.</p>';
@@ -232,6 +237,7 @@ document.addEventListener('click', async event => {
   }
   if (action === 'select-service') {
     if (serviceBusy) return;
+    history.replaceState({ ...history.state, paymentReturn: null }, '');
     returnAttempt = null; runtime.paymentFocus = null;
     serviceBusy = true; ++dataGeneration; clearData(); runtime.loading = true; runtime.error = ''; render();
     try { applyServices(await request('select-service', { serviceId: target.dataset.id })); await loadOverview(); }
@@ -270,7 +276,7 @@ document.addEventListener('click', async event => {
     try {
       if (action === 'payment-check') {
         if (runtime.paymentFocus?.attemptId !== target.dataset.attempt) {
-          runtime.paymentFocus = { attemptId: target.dataset.attempt, serviceId: String(runtime.selectedServiceId), fromReturn: true };
+          runtime.paymentFocus = { attemptId: target.dataset.attempt, serviceId: String(runtime.selectedServiceId) };
         }
         await refreshPayments({ targetAttemptId: target.dataset.attempt });
         return;
@@ -483,36 +489,41 @@ async function refreshOverviewSnapshot(generation) {
   const overview = await request('overview');
   if (generation === dataGeneration && authenticated) { applyOverview(overview); render(); }
 }
-// SIRO's query window omits the last minute. Retry only the status lookup.
+// Cover SIRO's last-minute query gap. Never create or reopen a checkout here.
+const paymentCheckDelays = [8, 12, 20, 25, 30, 45];
 function schedulePaymentCheck() {
   const focus = runtime.paymentFocus;
-  if (!focus?.fromReturn || focus.retryScheduled) return;
-  const pending = () => runtime.paymentItems.some(item => item.attempt_id === focus.attemptId &&
-    !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(item.state));
-  if (!pending()) return;
-  focus.retryScheduled = true;
+  if (!focus?.fromReturn) return;
   clearTimeout(retryTimer);
+  const attempt = runtime.paymentItems.find(item => item.attempt_id === focus.attemptId);
+  const delay = paymentCheckDelays[focus.checks || 0];
+  focus.checking = Boolean(delay && attempt && !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(attempt.state)
+    && !runtime.paymentItems.some(item => item.idt === attempt.idt && item.state === 'CONFIRMED'));
+  if (!focus.checking) return;
   retryTimer = setTimeout(() => {
-    if (authenticated && !paymentBusy && activeRoute === 'facturas' && runtime.paymentFocus === focus &&
-        String(runtime.selectedServiceId) === focus.serviceId && pending()) {
-      void refreshPayments({ targetAttemptId: focus.attemptId });
-    }
-  }, 70000);
+    if (!authenticated || activeRoute !== 'facturas' || runtime.paymentFocus !== focus ||
+        String(runtime.selectedServiceId) !== focus.serviceId) return;
+    if (paymentBusy || document.hidden) return schedulePaymentCheck();
+    focus.checks = (focus.checks || 0) + 1;
+    void refreshPayments({ targetAttemptId: focus.attemptId, automatic: true });
+  }, delay * 1000);
 }
-async function refreshPayments({ targetAttemptId = null } = {}) {
+async function refreshPayments({ targetAttemptId = null, automatic = false } = {}) {
   if ((!runtime.paymentsEnabled && !runtime.paymentHistoryEnabled) || !authenticated) return;
+  clearTimeout(retryTimer);
   const generation = dataGeneration;
   const refresh = ++paymentRefresh;
   const current = () => refresh === paymentRefresh && generation === dataGeneration && authenticated;
   if (runtime.paymentsEnabled) {
     try {
-      const list = await request('payments');
+      const list = automatic ? { items: runtime.paymentItems } : await request('payments');
       if (!current()) return;
       runtime.paymentItems = list.items; runtime.paymentError = '';
       const returnedId = returnAttempt;
       const returnedAttempt = list.items.find(item => item.attempt_id === returnedId);
       if (returnedAttempt && runtime.selectedServiceId) {
         runtime.paymentFocus = { attemptId: returnedId, serviceId: String(runtime.selectedServiceId), fromReturn: true };
+        returnAttempt = null;
       } else if (returnedId) {
         returnAttempt = null;
       }
@@ -520,30 +531,28 @@ async function refreshPayments({ targetAttemptId = null } = {}) {
       const selectedServiceId = runtime.selectedServiceId;
       if (runtime.paymentFocus?.fromReturn && (!selectedAttemptId || selectedAttemptId === runtime.paymentFocus.attemptId)) {
         runtime.paymentFocus.checking = true;
-        if (!dialog.open) render();
+        if (!automatic && !dialog.open) render();
       }
       const flow = await resolvePaymentFlow(list.items, {
         targetAttemptId: selectedAttemptId, request,
         isCurrent: () => current() && runtime.selectedServiceId === selectedServiceId,
-        onUpdate: items => {
-          if (!current()) return;
-          runtime.paymentItems = items;
-          if (runtime.paymentFocus?.attemptId === selectedAttemptId) runtime.paymentFocus.checking = false;
-          if (!dialog.open) render();
-        },
       });
       if (!current()) return;
       runtime.paymentItems = flow.items;
-      if (returnedAttempt && returnAttempt === returnedId) returnAttempt = null;
     } catch (error) { if (current()) {
-      if (runtime.paymentFocus?.fromReturn) runtime.paymentFocus.checking = false;
       runtime.paymentError = 'Estamos verificando la actualización de tu cuenta. No vuelvas a pagar.';
-      if (!dialog.open && (returnAttempt || runtime.paymentFocus?.fromReturn)) render();
       if (error.status === 401 || error.code === 'SERVICE_CHANGED') await handleError(error);
     } }
   }
   if (!current()) return;
+  if (returnAttempt && runtime.paymentError && returnListRetries < 3) {
+    const id = returnAttempt;
+    retryTimer = setTimeout(() => {
+      if (current() && returnAttempt === id && activeRoute === 'facturas') void refreshPayments();
+    }, 10000 * ++returnListRetries);
+  }
   schedulePaymentCheck();
+  if (automatic && runtime.paymentFocus?.checking) return;
   if (runtime.billingView === 'movements') void loadPaymentHistory();
   if (!dialog.open) render();
 }

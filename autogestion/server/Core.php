@@ -69,7 +69,7 @@ function writeFileHandle($f, array $value): void {
     rewind($f); ftruncate($f, 0); fwrite($f, json_encode($value, JSON_THROW_ON_ERROR)); fflush($f);
 }
 function rateLimitKeys(string $user, string $ip, ?int $candidate): array {
-    return [['ip:'.$ip,30], ['user:'.($candidate === null ? $user : 'ida:'.$candidate),5]];
+    return [['user:'.($candidate === null ? $user : 'ida:'.$candidate),5], ['ip:'.$ip,30]];
 }
 function rateLimitBegin(string $dir, string $user, string $ip, ?int $candidate): void {
     locked($dir.'/attempts.json', function($f) use ($user,$ip,$candidate) {
@@ -79,6 +79,16 @@ function rateLimitBegin(string $dir, string $user, string $ip, ?int $candidate):
         foreach (rateLimitKeys($user,$ip,$candidate) as [$key,$max]) {
             $hash = hash_hmac('sha256',$key,$state['salt']);
             $v = $state['buckets'][$hash] ?? ['count'=>0,'until'=>$now+900];
+            // Shared egress: keep the 30-attempt burst and recover one slot
+            // every 30 seconds. The account limit stays fixed across all IPs.
+            if (str_starts_with($key,'ip:')) {
+                $last=$v['refill']??($v['until']-900);
+                $slots=intdiv(max(0,$now-$last),30);
+                $v['count']=max(0,$v['count']-$slots);
+                $v['refill']=$v['count'] ? $last+$slots*30 : $now;
+                $v['until']=$now+900;
+                if ($v['count'] >= $max) throw new Failure('LOGIN_NETWORK_LIMIT',429);
+            }
             if ($v['count'] >= $max) throw new Failure('RATE_LIMIT',429);
             $v['count']++; $state['buckets'][$hash]=$v;
         }

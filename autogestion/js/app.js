@@ -21,6 +21,7 @@ if (entryUrl.searchParams.has('notificacion')) {
   entryUrl.searchParams.delete('notificacion');
   history.replaceState(null, '', entryUrl);
 }
+let resumeBilling = location.hash === '#/facturas';
 let authenticated = false;
 let paymentBusy = false;
 let paymentRefresh = 0;
@@ -297,6 +298,10 @@ document.addEventListener('click', async event => {
         error.message = 'No pudimos verificar el pago. Revisá Movimientos antes de volver a pagar.';
         void refreshPayments();
       }
+      if (error.status === 401 || error.code === 'CSRF' || error.code === 'SERVICE_CHANGED') {
+        resumeBilling = true;
+        location.hash = '/facturas';
+      }
       await handleError(error);
     } }
     finally {
@@ -390,7 +395,7 @@ document.addEventListener('click', async event => {
       if (runtime.backend) await request('logout', {});
       resetCentralChatIdentity({ broadcast: true, suspend: true });
       setPushEnabled(false);
-      returnAttempt = null; authenticated = false; applyServices({ payments_enabled: false, phantom_posting_enabled: false, payment_history_enabled: false }); clearData(); runtime.paymentFocus = null; runtime.billingView = 'invoices'; runtime.error = ''; location.hash = '/login';
+      returnAttempt = null; resumeBilling = false; authenticated = false; applyServices({ payments_enabled: false, phantom_posting_enabled: false, payment_history_enabled: false }); clearData(); runtime.paymentFocus = null; runtime.billingView = 'invoices'; runtime.error = ''; location.hash = '/login';
       await boot();
     } catch(error) { resetCentralChatIdentity(); toast(error.message); target.disabled = false; }
     return;
@@ -440,10 +445,11 @@ document.addEventListener('submit', async event => {
       }
       else if (runtime.mode !== 'demo' || data.get('username') !== 'agustin.demo' || data.get('password') !== 'usittel-demo') throw new Error('Para esta prueba usá agustin.demo y usittel-demo.');
       resetCentralChatIdentity({ broadcast: true });
-      form.reset(); authenticated = true; location.hash = returnAttempt ? '/facturas' : '/' + (notificationRoute || 'inicio');
+      form.reset(); authenticated = true; location.hash = returnAttempt || resumeBilling ? '/facturas' : '/' + (notificationRoute || 'inicio');
+      resumeBilling = false;
       notificationRoute = null;
       if (runtime.mode === 'phantom') await loadOverview(); else render();
-    } catch(error) { toast(error.message); }
+    } catch(error) { if (error.code === 'CSRF') await handleError(error); else toast(error.message); }
     finally { data.delete('password'); if (form.elements.password) form.elements.password.value = ''; submit.disabled = false; }
   } else if (form.id === 'wifi-form') {
     const name = String(data.get('network')).trim();
@@ -461,7 +467,9 @@ async function handleError(error) {
   const message=error.code==='WIFI_UNAVAILABLE'
     ? 'El cambio de Wi-Fi todavía no está habilitado para este equipo. Contactanos para recibir ayuda.'
     : error.message;
-  if (error.code === 'SERVICE_CHANGED') { ++dataGeneration; clearData(); await boot(); toast(error.message); return; }
+  if (error.status === 401 && activeRoute === 'facturas') resumeBilling = true;
+  // Reload session metadata only. Never replay a payment after a stale session.
+  if (error.code === 'SERVICE_CHANGED' || error.code === 'CSRF') { ++dataGeneration; clearData(); await boot(); toast(error.message); return; }
   if (error.status === 401) {
     resetCentralChatIdentity({ broadcast: true });
     dataGeneration++;
@@ -578,7 +586,7 @@ async function boot() {
     runtime.proofLab = session.proof_lab === true;
     runtime.debitRequests = session.debit_requests === true;
     await initialize(session.mode); applyServices(session); authenticated = session.authenticated;
-    if (authenticated) notificationRoute = null;
+    if (authenticated) { notificationRoute = null; resumeBilling = false; }
     setPushEnabled(session.push_enabled, toast);
     const demoStrip = document.querySelector('.demo-strip');
     demoStrip.textContent = session.mode === 'demo' ? 'Vista de prueba · Datos de ejemplo' : '';

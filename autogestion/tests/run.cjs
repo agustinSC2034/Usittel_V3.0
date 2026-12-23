@@ -378,6 +378,21 @@ async function login(j,user='000001',password=' 00Lab-fixture! ') {await j.call(
   clearRate();const repeated=jar();for(let i=0;i<8;i++){r=await login(repeated);assert.equal(r.status,200);}check('logins correctos repetidos no consumen límite',()=>{const state=JSON.parse(fs.readFileSync(path.join(dir,'attempts.json'),'utf8'));assert.equal(Object.keys(state.buckets).length,0);});
   clearRate();const priorFailures=jar();await priorFailures.call('bootstrap');await priorFailures.call('login',{username:'000001',password:'bad'});await priorFailures.call('login',{username:'000001',password:'bad'});r=await priorFailures.call('login',{username:'000001',password:' 00Lab-fixture! '});check('login correcto no suma ni borra fallos previos',()=>{assert.equal(r.status,200);const counts=Object.values(JSON.parse(fs.readFileSync(path.join(dir,'attempts.json'),'utf8')).buckets).map(v=>v.count).sort();assert.deepEqual(counts,[2,2]);});
   clearRate();const bad=jar();await bad.call('bootstrap');for(let i=0;i<5;i++) await bad.call('login',{username:'000001',password:'bad'});r=await bad.call('login',{username:'000001',password:'bad'});check('límite backend por cuenta',()=>assert.equal(r.status,429));
+  clearRate();
+  const shared=jar();
+  await shared.call('bootstrap');
+  for(let i=0;i<30;i++) {
+    const denial=await shared.call('login',{username:'unknown'+i,password:'bad'});
+    assert.equal(denial.status,401);
+  }
+  r=await shared.call('login',{username:'000001',password:' 00Lab-fixture! '});
+  check('red compartida limita la ráfaga',()=>{assert.equal(r.status,429);assert.equal(r.data.error.code,'LOGIN_NETWORK_LIMIT');});
+  const rateFile=path.join(dir,'attempts.json');
+  const rateState=JSON.parse(fs.readFileSync(rateFile,'utf8'));
+  for(const bucket of Object.values(rateState.buckets)) if(bucket.refill) bucket.refill-=31;
+  fs.writeFileSync(rateFile,JSON.stringify(rateState));
+  r=await shared.call('login',{username:'000001',password:' 00Lab-fixture! '});
+  check('otra cuenta entra al recuperar capacidad sin esperar 15 minutos',()=>assert.equal(r.status,200));
   clearRate();fs.writeFileSync(config,settings('phantom',1));const expiry=jar();await login(expiry);await sleep(1100);r=await expiry.call('overview');check('vencimiento por inactividad',()=>assert.equal(r.status,401));
   clearRate();fs.writeFileSync(config,settings('phantom',900,1));const max=jar();await login(max);await sleep(1100);r=await max.call('overview');check('duración máxima',()=>assert.equal(r.status,401));
   clearRate();fs.writeFileSync(config,settings('demo'));const demoTraceBefore=fs.readFileSync(path.join(dir,'trace.txt'),'utf8');const demo=jar();r=await login(demo,'agustin.demo','usittel-demo');check('demo explícito nunca llama a Phantom',()=>{assert.equal(r.status,200);assert.equal(fs.readFileSync(path.join(dir,'trace.txt'),'utf8'),demoTraceBefore);});

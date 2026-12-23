@@ -299,6 +299,7 @@ function fail(\Throwable $e): never {
         'INVALID_CREDENTIALS'=>'Usuario o contraseña incorrectos.',
         'UNAUTHENTICATED'=>'Tu sesión venció. Volvé a ingresar.',
         'RATE_LIMIT'=>'Se alcanzó el límite de intentos. Intentá nuevamente en 15 minutos.',
+        'LOGIN_NETWORK_LIMIT'=>'Muchos intentos desde esta red. Esperá 30 segundos y volvé a ingresar.',
         'CSRF'=>'La sesión del formulario cambió. Recargá la página.',
         'CONFIGURATION'=>'El entorno necesita completar su configuración privada.',
         'LAB_IDENTITY_PENDING'=>'Falta confirmar el identificador del cliente de laboratorio antes de ingresar.',

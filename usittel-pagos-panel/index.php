@@ -10,7 +10,7 @@ header('X-Robots-Tag: noindex, nofollow');
 header('X-Content-Type-Options: nosniff');
 header('Cross-Origin-Opener-Policy: same-origin-allow-popups');
 $script=bin2hex(random_bytes(16));
-header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; script-src 'nonce-$script' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; style-src 'unsafe-inline' https://accounts.google.com/gsi/; img-src data: https://*.googleusercontent.com");
+header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; script-src 'nonce-$script' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; style-src 'unsafe-inline' https://accounts.google.com/gsi/; img-src 'self' data: https://*.googleusercontent.com");
 $path='/usittel-pagos-panel/';
 if (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS']==='off' || ($_SERVER['HTTP_HOST']??'')!=='usittel.com.ar') {
     header('Location: https://usittel.com.ar'.$path);exit;
@@ -46,7 +46,10 @@ if ($auth) {
     try {
         // PaymentStore publishes snapshots via atomic rename. Never write, lock or reconcile here.
         $file=dirname(__DIR__,2).'/mi-usittel-private/runtime/siro-attempts.json';
-        $d=report(json_decode(file_get_contents($file),true,64,JSON_THROW_ON_ERROR),$days,$filter,$search,(int)($_GET['page']??1),
+        $data=json_decode(file_get_contents($file),true,64,JSON_THROW_ON_ERROR);
+        $extra=dirname(__DIR__,2).'/mi-usittel-private/panel-confirmados-20261223.json';
+        if (is_file($extra)) applyChecks($data,json_decode(file_get_contents($extra),true,8,JSON_THROW_ON_ERROR));
+        $d=report($data,$days,$filter,$search,(int)($_GET['page']??1),
             creationFailures(dirname(__DIR__).'/autogestion/error_log'));
     } catch (\Throwable){http_response_code(503);$error='No se pudo leer el registro. Probá actualizar en unos minutos.';}
 }
@@ -69,8 +72,13 @@ button,a{cursor:pointer;color:white;background:#08745b;border:none;text-decorati
 table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:12px 6px;text-align:left;border-bottom:1px solid #e6eeee}
 td:nth-child(2){white-space:nowrap;font-weight:600}code{font-size:14px}form{justify-content:flex-start}.login{max-width:440px;margin:10vh auto;padding:34px}.login p{margin:12px 0 24px}
 @media(max-width:800px){.cards{grid-template-columns:1fr 1fr;margin:15px 0}.split{grid-template-columns:1fr}article{margin:0;padding:14px}section{padding:15px}thead{display:none}td{display:block;padding:3px 0;border:0}td:before{content:attr(data-label);color:#526876;font-size:13px}tr{display:block;padding:12px 0;border-bottom:1px solid #dae4e5}article strong{font-size:26px}input{width:100%}.login{padding:18px}}
+nav img{width:134px;height:44px;object-fit:contain}
+.trend{margin-top:0}.trend h2{margin:0}.chart{overflow-x:auto;margin:12px 0}.chart svg{display:block;width:100%;min-width:520px}
+.trend details{margin-top:10px}.trend summary{color:#096c56;font-weight:600}.daily{max-height:270px;overflow:auto}
+.period{background:#e8f5ef;color:#075640;border-radius:10px;padding:8px 12px;font-weight:600}
+@media(max-width:600px){nav{font-size:12px;gap:4px}nav img{width:100px}nav button{padding:7px 10px}.chart svg{min-width:0}}
 </style>
-<header><nav><b><span>U</span>SITTEL</b> Pagos · Uso interno
+<header><nav><img src="/assets/img/logos/usittel_logo_and_name_blanco.webp" alt="USITTEL"> Pagos · Uso interno
 <?php if ($auth): ?><form method="post" action="./"><input type="hidden" name="nonce" value="<?=$nonce?>"><button name="logout">Salir</button></form><?php endif?></nav></header>
 <main>
 <?php if ($error): ?><section role="alert"><?=esc($error)?></section><?php endif?>
@@ -96,10 +104,71 @@ $colors=['Confirmado'=>'#008567','Rechazado'=>'#cb4343','Cancelado'=>'#758493','
 <div class="line"><div><h1>Pagos de Mi USITTEL</h1><p>Inicio del intento · Argentina · Actualizado <?=date('d/m H:i')?></p></div>
 <form><select aria-label="Período" name="days"><?php foreach([1,7,30,90] as $v):?><option value="<?=$v?>" <?=$v===$days?'selected':''?>><?=$v===1?'Hoy':"Últimos $v días"?></option><?php endforeach?></select><button>Actualizar</button></form></div>
 <div class="cards">
-<article>Conversión por factura<strong><?=$bills?number_format(100*$completed/$bills,1,',','.').'%':'—'?></strong><small><?=$completed?> de <?=$bills?> pagadas</small></article>
+<article>Conversión por factura<strong><?=$bills?number_format(100*$completed/$bills,1,',','.').'%':'—'?></strong><small><?=$completed?> de <?=$bills?> confirmadas</small></article>
 <article>Servicios que iniciaron<strong><?=$services?></strong><small><?=$paid?> con algún pago confirmado</small></article>
 <article>Intentos confirmados<strong><?=$counts['Confirmado']?></strong><small>De <?=$n?> intentos registrados</small></article>
 <article>Rechazos de SIRO<strong><?=$counts['Rechazado']?></strong><small><?=$counts['En revisión']?> sin resultado concluyente</small></article></div>
+<?php
+$release='2026-12-23';
+$today=date('Y-m-d');
+$phases=[[0,0],[0,0]];
+$points=[];$segments=[];$line=[];
+$step=max(1,(int)ceil($days/8));
+$width=$days<=7?620:($days<=30?960:1500);
+foreach (array_keys($trend) as $i=>$day) {
+    [$started,$ok]=$trend[$day];
+    if ($day!==$release && $day!==$today) {
+        $phase=(int)($day>$release);
+        $phases[$phase][0]+=$started;
+        $phases[$phase][1]+=$ok;
+    }
+    $x=round(58+($days===1?0.5:$i/($days-1))*($width-94),1);
+    $rate=$started?100*$ok/$started:null;
+    $y=round(222-1.88*($rate??0),1);
+    $label=date('d/m',strtotime($day));
+    $pct=$started?number_format($rate,1,',','.').'%':'—';
+    $points[]=compact('day','label','x','y','started','ok','pct');
+    if ($started) $line[]="$x,$y";
+    elseif ($line) {$segments[]=$line;$line=[];}
+}
+if ($line) $segments[]=$line;
+?>
+<section class="trend">
+<div class="line"><h2>Conversión por día</h2><small>Confirmadas por SIRO / facturas iniciadas</small></div>
+<div class="chart">
+<svg viewBox="0 0 <?=$width?> 286" style="min-width:<?=$days<=7?0:($days<=30?760:1300)?>px" role="img" aria-label="Evolución diaria de la conversión. Detalle por día debajo del gráfico." font-size="<?=$days<=7?18:15?>" fill="#496370">
+<?php foreach([0,25,50,75,100] as $tick): $gy=222-1.88*$tick;?>
+<text x="48" y="<?=$gy+5?>" text-anchor="end"><?=$tick?>%</text>
+<path d="M58 <?=$gy?> H<?=$width-20?>" stroke="#dce6e6" stroke-dasharray="4 4"/>
+<?php endforeach?>
+<?php foreach($segments as $segment): if(count($segment)<2) continue; ?>
+<polyline points="<?=implode(' ',$segment)?>" stroke="#087860" stroke-width="3.5" stroke-linejoin="round" fill="none"/>
+<?php endforeach?>
+<?php foreach($points as $i=>$point):
+    ['day'=>$day,'x'=>$x,'y'=>$y,'label'=>$label,'pct'=>$pct,'ok'=>$ok,'started'=>$started]=$point;
+    if($day===$release):?>
+<path d="M<?=$x?> 16 V230" stroke="#bd6b12" stroke-width="2" stroke-dasharray="5 4"/>
+<?php endif?>
+<?php if($started):?>
+<circle cx="<?=$x?>" cy="<?=$y?>" r="<?=$days<=7?7:5?>" fill="<?=$day===$today?'white':'#087860'?>" stroke="#087860" stroke-width="2"><title><?=$label?> · <?=$pct?> · <?=$ok?> de <?=$started?></title></circle>
+<?php if ($days<=7):?><text x="<?=$x?>" y="<?=$y-14?>" text-anchor="middle" fill="#075640" font-weight="bold"><?=$pct?></text><?php endif?>
+<?php endif?>
+<?php if(($i%$step===0 && $days-1-$i>=$step/2)||$i===$days-1):?>
+<text x="<?=$x?>" y="250" text-anchor="middle"><?=$label?></text>
+<?php if ($days<=7):?><text x="<?=$x?>" y="275" text-anchor="middle"><?=$ok?>/<?=$started?></text><?php endif?>
+<?php endif; endforeach?>
+</svg></div>
+<?php if(isset($trend[$release])): ?><p><i style="background:#bd6b12"></i>23/12 · Cambios en el flujo de pago</p><?php endif?>
+<?php if ($phases[0][0] && $phases[1][0]):
+$before=100*$phases[0][1]/$phases[0][0];$after=100*$phases[1][1]/$phases[1][0];?>
+<p class="period">Antes <?=number_format($before,1,',','.')?>% · Después <?=number_format($after,1,',','.')?>% · <?=$after>$before?'+':''?><?=number_format($after-$before,1,',','.')?> puntos porcentuales</p>
+<small>Comparación del período seleccionado. Se excluyen el día del cambio y hoy.</small>
+<?php elseif(isset($trend[$release])):?><small>La comparación antes y después requiere días completos con actividad a ambos lados del 23/12.</small><?php endif?>
+<p><small>Cada factura se cuenta en su primer intento del período. Hoy es parcial. Los días sin intentos quedan en blanco. La conciliación posterior en Phantom no modifica esta tasa.</small></p>
+<details><summary>Ver cantidades diarias</summary><div class="daily">
+<?php foreach(array_reverse($points) as $p):?><div class="item"><span><?=$p['label']?> · <?=$p['ok']?> de <?=$p['started']?> confirmadas</span><b><?=$p['pct']?></b></div><?php endforeach?>
+</div></details>
+</section>
 <div class="split"><section><h2>Estado de los intentos</h2><div class="bar"><?php foreach($counts as $k=>$v):?><div style="background:<?=$colors[$k]?>;width:<?=100*$v/max(1,$n)?>%"></div><?php endforeach?></div>
 <?php foreach($counts as $k=>$v):?><div class="item"><span><i style="background:<?=$colors[$k]?>"></i><?=$k?></span><b><?=$v?></b></div><?php endforeach?></section>
 <section><h2>Sin confirmar · último motivo registrado</h2>

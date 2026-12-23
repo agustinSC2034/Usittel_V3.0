@@ -33,6 +33,13 @@ $data['attempts'][]=['created_at'=>gmdate('c',time()-86400*9),'state'=>'CONFIRME
 $r=report($data,7,'','',1);
 check($r['services']===2 && $r['paid']===1,'services');
 check($r['bills']===5 && $r['completed']===2,'invoice retries');
+check(count($r['trend'])===7 && array_sum(array_column($r['trend'],0))===5 && array_sum(array_column($r['trend'],1))===2,'daily totals');
+$cohort=['version'=>1,'attempts'=>[
+    ['state'=>'CONFIRMED']+$a,
+    ['state'=>'REJECTED','created_at'=>date('c',strtotime('yesterday noon'))]+$a
+]];
+check(array_values(report($cohort,2,'Rechazado','',1)['trend'])===[[1,1],[0,0]],'later confirmation attributed to first day');
+check(count(report($data,90,'','',1)['trend'])===90,'complete date axis');
 check($r['total']===6 && $r['counts']['Rechazado']===1 && $r['counts']['En revisión']===1,'status separation');
 check(!str_contains(json_encode($r),'secret'),'no checkout');
 check(report($data,7,'Confirmado','123',1)['total']===1,'filter');
@@ -41,3 +48,13 @@ check(report(['version'=>1,'attempts'=>[]],1,'','',1)['total']===0,'empty');
 $data['attempts']=array_fill(0,65,$data['attempts'][0]);
 check(count(report($data,7,'','',3)['rows'])===5,'paging');
 check(reason(['state'=>'UNCONFIRMED','failure'=>'SIRO_TIMEOUT'])==='Inicio · Tiempo agotado','creation reason');
+$case=['attempts'=>[['state'=>'PENDING']+$a],'version'=>1];
+$checks=['aaaaaaaaaa'=>date('Y-m-d H:i',strtotime($a['created_at']))];
+$collision=$case;
+$collision['attempts'][]=$case['attempts'][0];
+check(applyChecks($collision,$checks)===0,'ignore ambiguous references');
+check(applyChecks($case,['aaaaaaaaaa'=>'2020-01-01 09:00'])===0,'date must match');
+check(applyChecks($case,$checks)===1 && report($case,7,'Confirmado','',1)['completed']===1,'read-only SIRO confirmation');
+check(applyChecks($case,$checks)===0,'no double count');
+$case['attempts'][0]['state']='REJECTED';
+check(applyChecks($case,$checks)===0,'do not overwrite conflicting state');

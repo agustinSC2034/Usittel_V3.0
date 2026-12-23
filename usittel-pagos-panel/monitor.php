@@ -66,6 +66,28 @@ function reason(array $a): string {
     return empty($a['hash'])?'Sin enlace confirmado':'Sin resultado concluyente';
 }
 
+// A dated, read-only SIRO check can supplement missed returns in this view only.
+// Ignore conflicting terminal states, collisions and rows outside the verified cohort.
+function applyChecks(array &$data,array $checks): int {
+    if (!$checks) return 0;
+    $matches=[];
+    foreach ($data['attempts'] as $id=>$a) {
+        $ref=substr($a['attempt_id'],0,10);
+        if (isset($checks[$ref])) $matches[$ref][]=$id;
+    }
+    $added=0;
+    foreach ($matches as $ref=>$ids) {
+        if (count($ids)!==1) continue;
+        $a=$data['attempts'][$ids[0]];
+        if (!in_array($a['state'],['PENDING','UNCONFIRMED'],true)
+            || date('Y-m-d H:i',strtotime($a['created_at']))!==$checks[$ref]) continue;
+        $data['attempts'][$ids[0]]['state']='CONFIRMED';
+        $data['attempts'][$ids[0]]['verified_readonly']=true;
+        $added++;
+    }
+    return $added;
+}
+
 function report(array $data,int $days,string $filter,string $search,int $page,array $failures=[]): array {
     if (($data['version']??null)!==1 || !is_array($data['attempts']??null)) throw new \RuntimeException;
     $since=strtotime('today -'.($days-1).' days');
@@ -79,14 +101,26 @@ function report(array $data,int $days,string $filter,string $search,int $page,ar
             'PENDING','CREATING'=>'Pendiente',default=>'En revisión'
         };
         $key=$a['ida'].'/'.$a['idt'];
-        $services[$a['ida']]=$bills[$key]=true;
+        $services[$a['ida']]=true;
+        $bills[$key]=min($bills[$key]??$time,$time);
         if ($state==='Confirmado') $paid[$a['ida']]=$completed[$key]=true;
         $counts[$state]++;
         $ref=substr($a['attempt_id'],0,10);
-        $why=reason($a+['failure'=>$failures[$ref]??null]);
+        $why=($a['verified_readonly']??false)?'Confirmado en consulta SIRO del 23/12/2026':reason($a+['failure'=>$failures[$ref]??null]);
         if ($state!=='Confirmado') $causes[$why]=($causes[$why]??0)+1;
         if (($filter && $filter!==$state) || ($search!=='' && !str_contains(strtolower("$ref $key $why"),strtolower($search)))) continue;
         $rows[]=[$time,$state,$why,$ref,$a['ida'],$a['idt'],$a['cents']];
+    }
+    // Cohort by first attempt in the selected period, including later successes.
+    $trend=[];
+    for ($i=0;$i<$days;$i++) {
+        $day=date('Y-m-d',strtotime("+$i days",$since));
+        $trend[$day]=[0,0];
+    }
+    foreach ($bills as $key=>$time) {
+        $day=date('Y-m-d',$time);
+        $trend[$day][0]++;
+        if (isset($completed[$key])) $trend[$day][1]++;
     }
     arsort($causes);
     rsort($rows);
@@ -94,6 +128,6 @@ function report(array $data,int $days,string $filter,string $search,int $page,ar
     $pages=max(1,(int)ceil($total/30));
     $page=min($pages,max(1,$page));
     $rows=array_slice($rows,($page-1)*30,30);
-    return compact('counts','causes','total','pages','page','rows')+[
+    return compact('counts','causes','total','pages','page','rows','trend')+[
         'services'=>count($services),'paid'=>count($paid),'bills'=>count($bills),'completed'=>count($completed)];
 }

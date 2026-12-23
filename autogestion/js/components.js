@@ -65,8 +65,12 @@ export function invoicePayButton(item, attrs = '') {
   const resumable = canResumePayment(active);
   const renewable = ['CANCELLED', 'REJECTED'].includes(active?.state) && active.phantom_posting_state === 'NOT_POSTED';
   const openable = resumable || renewable;
-  const checkable = active?.state === 'UNCONFIRMED' && !resumable;
-  const label = active?.state === 'CONFIRMED' ? (active.accreditation_state === 'SETTLED' ? 'Pago registrado' : 'Pago confirmado') : checkable ? 'Consultar estado' : active && !openable ? 'Pago en verificación' : 'Pagar';
+  const checkable = ['CREATING', 'PENDING', 'UNCONFIRMED'].includes(active?.state) && !resumable;
+  let label = 'Pagar';
+  if (active?.state === 'CONFIRMED') label = active.accreditation_state === 'SETTLED' ? 'Pago registrado' : 'Pago confirmado';
+  else if (checkable) label = 'Consultar estado';
+  else if (resumable) label = 'Retomar pago';
+  else if (active && !openable) label = 'Pago en verificación';
   return button(label, openable ? 'payment-resume' : checkable ? 'payment-check' : 'pay', { iconName: openable || !active ? 'external-link' : '', attrs: `data-id="${escapeHTML(item.id)}" ${openable || checkable ? `data-attempt="${escapeHTML(active.attempt_id)}"` : ''} ${attrs} ${real && (!runtime.paymentsEnabled || (active && !openable && !checkable)) ? 'disabled' : ''}` });
 }
 export function invoiceActions(item) {

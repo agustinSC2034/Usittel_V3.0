@@ -23,6 +23,9 @@ if (entryUrl.searchParams.has('notificacion')) {
 }
 let authenticated = false;
 let paymentBusy = false;
+let paymentRefresh = 0;
+let retryTimer;
+let historyLoading = null;
 let serviceBusy = false;
 // Navigation hint only; authorization and all outcome checks remain on the server.
 let returnAttempt = paymentReturnAttempt(location.hash);
@@ -242,7 +245,7 @@ document.addEventListener('click', async event => {
     paymentBusy = true; runtime.billingRefreshing = true; render();
     const generation = dataGeneration;
     try {
-      await refreshPayments({ refreshOverviewAfterPost: false });
+      await refreshPayments();
       if (generation !== dataGeneration || !authenticated) return;
       await refreshOverviewSnapshot(generation);
     } catch (error) { if (generation === dataGeneration) await handleError(error); }
@@ -253,31 +256,55 @@ document.addEventListener('click', async event => {
     if (!['invoices', 'movements'].includes(target.dataset.view)) return;
     runtime.billingView = target.dataset.view;
     render();
+    if (runtime.billingView === 'movements') void loadPaymentHistory();
     document.querySelector(`[data-action="billing-tab"][data-view="${runtime.billingView}"]`)?.focus();
     return;
   }
   if (runtime.mode === 'phantom' && (action === 'pay' || action === 'payment-resume' || action === 'payment-check')) {
     if (!runtime.paymentsEnabled || paymentBusy) return;
     paymentBusy = true; target.disabled = true; const generation = dataGeneration;
+    ++paymentRefresh;
+    let leaving = false;
     target.textContent = action === 'pay' ? 'Preparando pago...' : 'Consultando...';
     try {
-      const result = action === 'payment-check'
-        ? (await refreshPayments({ targetAttemptId: target.dataset.attempt }))
-        : await request(action === 'pay' ? 'payment-create' : 'payment-resume', action === 'pay' ? { idt: target.dataset.id } : { attempt_id: target.dataset.attempt });
-      if (generation !== dataGeneration || !authenticated) return;
-      if (action === 'payment-resume' && /^[a-f0-9]{32}$/.test(result?.attempt_id || '') && result.attempt_id !== target.dataset.attempt) {
-        runtime.paymentFocus = { attemptId: result.attempt_id, serviceId: String(runtime.selectedServiceId) };
+      if (action === 'payment-check') {
+        if (runtime.paymentFocus?.attemptId !== target.dataset.attempt) {
+          runtime.paymentFocus = { attemptId: target.dataset.attempt, serviceId: String(runtime.selectedServiceId), fromReturn: true };
+        }
+        await refreshPayments({ targetAttemptId: target.dataset.attempt });
+        return;
       }
-      if (action !== 'payment-check') await refreshPayments({ reconcile: false, recoverPosting: action === 'payment-resume' && result?.state === 'CONFIRMED' });
-      if (result?.checkout_url) {
-        if (!/^https:\/\/siropagos\.bancoroela\.com\.ar\/Home\/Pago\/[a-f0-9]{64}$/.test(result.checkout_url)) throw new Error('No pudimos validar el portal de pagos.');
-        window.location.assign(result.checkout_url);
-      } else { location.hash = '/facturas'; render(); }
+      const result = action === 'pay'
+        ? await request('payment-create', { idt: target.dataset.id })
+        : await request('payment-resume', { attempt_id: target.dataset.attempt });
+      if (generation !== dataGeneration || !authenticated) return;
+      if (!/^[a-f0-9]{32}$/.test(result?.attempt_id || '')) throw new Error('No pudimos verificar el intento. Consultá Movimientos antes de volver a pagar.');
+      const { checkout_url, ...attempt } = result;
+      runtime.paymentItems = [attempt, ...runtime.paymentItems.filter(item => item.attempt_id !== attempt.attempt_id)];
+      runtime.paymentFocus = { attemptId: attempt.attempt_id, serviceId: String(runtime.selectedServiceId), fromReturn: true };
+      if (checkout_url && attempt.can_resume && ['PENDING', 'UNCONFIRMED'].includes(attempt.state)) {
+        if (!/^https:\/\/siropagos\.bancoroela\.com\.ar\/Home\/Pago\/[a-f0-9]{64}$/.test(checkout_url)) throw new Error('No pudimos validar el portal de pagos.');
+        window.location.assign(checkout_url);
+        leaving = true;
+        return;
+      }
+      runtime.billingView = 'invoices';
+      location.hash = '/facturas';
+      schedulePaymentCheck();
     } catch (error) { if (generation === dataGeneration) {
-      if (['PAYMENT_NOT_UNPAID', 'PAYMENT_INVOICE_CHANGED'].includes(error.code)) await loadOverview();
+      if (['PAYMENT_NOT_UNPAID', 'PAYMENT_INVOICE_CHANGED', 'INVOICE_HISTORY_CHANGED', 'INVOICE_NOT_FOUND', 'PAYMENT_BALANCE'].includes(error.code)) await loadOverview();
+      else if (!error.code) {
+        error.message = 'No pudimos verificar el pago. Revisá Movimientos antes de volver a pagar.';
+        void refreshPayments();
+      }
       await handleError(error);
     } }
-    finally { paymentBusy = false; if (generation === dataGeneration) render(); }
+    finally {
+      if (!leaving) {
+        paymentBusy = false;
+        if (authenticated) render();
+      }
+    }
     return;
   }
   if (action === 'boot-retry') return boot();
@@ -448,13 +475,31 @@ async function refreshOverviewSnapshot(generation) {
   const overview = await request('overview');
   if (generation === dataGeneration && authenticated) { applyOverview(overview); render(); }
 }
-async function refreshPayments({ reconcile = true, recoverPosting = true, targetAttemptId = null, refreshOverviewAfterPost = true } = {}) {
+// SIRO's query window omits the last minute. Retry only the status lookup.
+function schedulePaymentCheck() {
+  const focus = runtime.paymentFocus;
+  if (!focus?.fromReturn || focus.retryScheduled) return;
+  const pending = () => runtime.paymentItems.some(item => item.attempt_id === focus.attemptId &&
+    !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(item.state));
+  if (!pending()) return;
+  focus.retryScheduled = true;
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => {
+    if (authenticated && !paymentBusy && activeRoute === 'facturas' && runtime.paymentFocus === focus &&
+        String(runtime.selectedServiceId) === focus.serviceId && pending()) {
+      void refreshPayments({ targetAttemptId: focus.attemptId });
+    }
+  }, 70000);
+}
+async function refreshPayments({ targetAttemptId = null } = {}) {
   if ((!runtime.paymentsEnabled && !runtime.paymentHistoryEnabled) || !authenticated) return;
   const generation = dataGeneration;
+  const refresh = ++paymentRefresh;
+  const current = () => refresh === paymentRefresh && generation === dataGeneration && authenticated;
   if (runtime.paymentsEnabled) {
     try {
       const list = await request('payments');
-      if (generation !== dataGeneration || !authenticated) return;
+      if (!current()) return;
       runtime.paymentItems = list.items; runtime.paymentError = '';
       const returnedId = returnAttempt;
       const returnedAttempt = list.items.find(item => item.attempt_id === returnedId);
@@ -465,35 +510,54 @@ async function refreshPayments({ reconcile = true, recoverPosting = true, target
       }
       const selectedAttemptId = targetAttemptId || returnedId || (runtime.paymentFocus?.fromReturn ? runtime.paymentFocus.attemptId : null);
       const selectedServiceId = runtime.selectedServiceId;
-      if (reconcile && runtime.paymentFocus?.fromReturn && (!selectedAttemptId || selectedAttemptId === runtime.paymentFocus.attemptId)) {
+      if (runtime.paymentFocus?.fromReturn && (!selectedAttemptId || selectedAttemptId === runtime.paymentFocus.attemptId)) {
         runtime.paymentFocus.checking = true;
-        render();
+        if (!dialog.open) render();
       }
-      if (reconcile || recoverPosting) {
-        const flow = await resolvePaymentFlow(list.items, {
-          reconcile, targetAttemptId: selectedAttemptId, postingEnabled: recoverPosting && runtime.phantomPostingEnabled,
-          selectedServiceId, request,
-          isCurrent: () => generation === dataGeneration && authenticated && runtime.selectedServiceId === selectedServiceId,
-          onUpdate: items => { if (generation === dataGeneration && authenticated) { runtime.paymentItems = items; if (runtime.paymentFocus?.attemptId === selectedAttemptId) runtime.paymentFocus.checking = false; render(); } },
-        });
-        if (generation !== dataGeneration || !authenticated) return;
-        runtime.paymentItems = flow.items;
-        if (returnedAttempt && returnAttempt === returnedId) returnAttempt = null;
-        if (flow.postAttempted && refreshOverviewAfterPost) await refreshOverviewSnapshot(generation);
-      }
-    } catch (error) { if (generation === dataGeneration) {
+      const flow = await resolvePaymentFlow(list.items, {
+        targetAttemptId: selectedAttemptId, request,
+        isCurrent: () => current() && runtime.selectedServiceId === selectedServiceId,
+        onUpdate: items => {
+          if (!current()) return;
+          runtime.paymentItems = items;
+          if (runtime.paymentFocus?.attemptId === selectedAttemptId) runtime.paymentFocus.checking = false;
+          if (!dialog.open) render();
+        },
+      });
+      if (!current()) return;
+      runtime.paymentItems = flow.items;
+      if (returnedAttempt && returnAttempt === returnedId) returnAttempt = null;
+    } catch (error) { if (current()) {
       if (runtime.paymentFocus?.fromReturn) runtime.paymentFocus.checking = false;
       runtime.paymentError = 'Estamos verificando la actualización de tu cuenta. No vuelvas a pagar.';
-      if (returnAttempt || runtime.paymentFocus?.fromReturn) render();
+      if (!dialog.open && (returnAttempt || runtime.paymentFocus?.fromReturn)) render();
       if (error.status === 401 || error.code === 'SERVICE_CHANGED') await handleError(error);
     } }
   }
-  // Read native Phantom receipts after checking payment status.
-  if (runtime.paymentHistoryEnabled) {
-    try { const list=await request('payment-history'); if(generation!==dataGeneration||!authenticated)return;runtime.paymentHistoryItems=list.items;runtime.paymentHistoryError=''; }
-    catch { if(generation===dataGeneration) runtime.paymentHistoryError='No pudimos consultar los movimientos registrados. Volvé a intentar.'; }
+  if (!current()) return;
+  schedulePaymentCheck();
+  if (runtime.billingView === 'movements') void loadPaymentHistory();
+  if (!dialog.open) render();
+}
+async function loadPaymentHistory() {
+  if (!runtime.paymentHistoryEnabled || !authenticated || historyLoading === dataGeneration) return;
+  const generation = dataGeneration;
+  historyLoading = generation;
+  runtime.paymentHistoryError = 'Consultando movimientos…';
+  render();
+  try {
+    const list = await request('payment-history');
+    if (generation !== dataGeneration || !authenticated) return;
+    runtime.paymentHistoryItems = list.items;
+    runtime.paymentHistoryError = '';
+  } catch (error) {
+    if (generation !== dataGeneration) return;
+    runtime.paymentHistoryError = 'No pudimos consultar los movimientos. Volvé a intentar.';
+    if (error.status === 401 || error.code === 'SERVICE_CHANGED') await handleError(error);
+  } finally {
+    if (historyLoading === generation) historyLoading = null;
+    if (generation === dataGeneration && authenticated && runtime.billingView === 'movements' && !dialog.open) render();
   }
-  if (generation === dataGeneration) render();
 }
 async function loadOverview() {
   const generation = ++dataGeneration;
@@ -526,7 +590,14 @@ async function boot() {
   } finally { resetCentralChatIdentity(); }
 }
 window.addEventListener('hashchange', () => { if (runtime.mode) render(); });
-window.addEventListener('pageshow', event => { if (event.persisted) boot(); });
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  paymentBusy = false;
+  ++paymentRefresh;
+  if (runtime.paymentFocus?.fromReturn) returnAttempt = runtime.paymentFocus.attemptId;
+  runtime.paymentFocus = null;
+  boot();
+});
 if (!(location.hostname === '127.0.0.1' && document.querySelector('meta[name=debit-lab]'))) configureCentralChatIdentity(() => runtime.backend && runtime.mode === 'phantom'
   ? request('chat-entry', {}) : { authenticated: false, identity: 'anonymous' });
 boot();

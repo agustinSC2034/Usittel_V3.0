@@ -14,6 +14,12 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   scenario('lab-debt');r=await u.call('payment-create',{idt:'123'});check('pago rechaza PAGADA',()=>assert.equal(r.status,409));
   scenario('foreign-invoice');r=await u.call('payment-create',{idt:'123'});check('pago rechaza factura ajena reconsultada',()=>assert.equal(r.status,503));
   scenario('invalid-invoice');r=await u.call('payment-create',{idt:'123'});check('pago rechaza estado/importes no confirmados',()=>assert.equal(r.status,409));
+  for (const balance of ['normal','zero','credit']) {
+    scenario(balance);
+    const blocked=await u.call('payment-create',{idt:'123'});
+    check('sin cobro superior al saldo: '+balance,()=>assert.equal(blocked.data.error.code,'PAYMENT_BALANCE'));
+  }
+  fs.writeFileSync(path.join(dir,'payment-invoice-total'),'12500.75');
   scenario('normal');const [a,b]=await Promise.all([u.call('payment-create',{idt:'123'}),u.call('payment-create',{idt:'123'})]);
   check('dos requests devuelven un único intento y checkout oficial',()=>{
     assert.equal(a.status,200);assert.equal(a.data.attempt_id,b.data.attempt_id);assert.equal(a.data.state,'PENDING');

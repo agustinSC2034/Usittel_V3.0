@@ -127,6 +127,7 @@ final class FixtureTransport implements Transport, TicketTransport {
             'Metadata'=>['currency'=>'ARS','items'=>[['description'=>'fixture-item','quantity'=>1]]],
             'Hash_Descarga'=>'do-not-expose','URL_PAGO'=>'https://do-not-expose.invalid'];
         if($scenario==='missing') $row=['IDT'=>123];
+        if(is_file($this->dir.'/payment-invoice-total')) $row['Total']=file_get_contents($this->dir.'/payment-invoice-total');
         if($scenario==='lab-debt') $row=array_replace($row,['Total'=>'121','Estado'=>'PAGADA']);
         if($scenario==='invalid-invoice') $row=array_replace($row,['Total'=>'12.500,75','Primer_Vto'=>'2026-02-30','Segundo_Vto'=>"2026-09-20\0",'Estado'=>'UNKNOWN']);
         if($scenario==='invalid-invoice-id') $row['IDT']=true;

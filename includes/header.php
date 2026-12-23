@@ -99,8 +99,8 @@
         </div>
         <div class="nav-actions desktop-only">
           <a href="<?= $base ?>pages/centro_de_ayuda/" class="nav-button-green">Centro de ayuda</a>
-          <a href="https://phantom.usittel.com.ar/PHANTOM/Includes/CRM/CRM_APP/login.php" class="nav-button2"
-            target="_blank" rel="noopener">Autogestión</a>
+          <a href="https://mi.usittel.com.ar/" class="nav-button2"
+            target="_blank" rel="noopener">MI USITTEL</a>
         </div>
       </div>
       <div class="overlay" id="overlay"></div>
@@ -121,8 +121,8 @@
         </div>
         <a href="<?= $base ?>pages/empresas/">Empresas</a><a href="<?= $base ?>pages/contacto/">Contáctanos</a><a href="<?= $base ?>pages/centro_de_ayuda/"
           class="nav-button-green">Centro de ayuda</a><a
-          href="https://phantom.usittel.com.ar/PHANTOM/Includes/CRM/CRM_APP/login.php" class="nav-button2"
-          target="_blank" rel="noopener">Autogestión</a>
+          href="https://mi.usittel.com.ar/" class="nav-button2"
+          target="_blank" rel="noopener">MI USITTEL</a>
       </div>
     </nav>
   </header>

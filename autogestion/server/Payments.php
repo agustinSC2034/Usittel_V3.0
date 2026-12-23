@@ -9,6 +9,11 @@ interface PaymentAttempts {
 }
 final class PaymentStore implements PaymentAttempts {
     public function __construct(private string $dir) {}
+    // Serialize concurrent SIRO checks for the same operation without keeping
+    // the entire payments file locked. Use a bounded number of lock files.
+    public function checking(string $id,callable $callback): array {
+        return locked($this->dir.'/siro-check-'.substr($id,0,2).'.lock',$callback);
+    }
     public function transaction(callable $callback): mixed {
         return locked($this->dir.'/siro-attempts.lock',function() use ($callback) {
             $path=$this->dir.'/siro-attempts.json';
@@ -120,37 +125,45 @@ final class Payments {
         $state['attempts'][$a['attempt_id']]=$a;$save();
     }
     public function list(int $ida,?callable $invoice=null): array {
-        return $this->store->transaction(function(&$state,$save) use($ida,$invoice) {
-            if($invoice!==null) {
-                foreach($state['attempts'] as &$a) if($a['ida']===$ida) $this->refreshAccreditation($a,$invoice);
-                unset($a);$save();
+        $items=$this->store->transaction(fn($state)=>array_filter($state['attempts'],fn($a)=>$a['ida']===$ida));
+        if($invoice!==null) {
+            foreach($items as $id=>$a) {
+                if($a['state']!=='CONFIRMED' || ($a['accreditation_state']??null)==='SETTLED') continue;
+                $items[$id]=$this->checkedAccreditation($a,$invoice);
             }
-            $items=array_values(array_filter($state['attempts'],fn($a)=>$a['ida']===$ida));
-            return array_map(__NAMESPACE__.'\\paymentPublic',array_reverse($items));
-        });
+        }
+        return array_map(__NAMESPACE__.'\\paymentPublic',array_reverse(array_values($items)));
     }
     // Read invoice settlement only; never creates a receipt or attributes a bank operation.
     public function accreditation(int $ida,string $id,callable $invoice): array {
-        return $this->store->transaction(function(&$state,$save) use($ida,$id,$invoice) {
+        $a=$this->store->transaction(function($state) use($ida,$id) {
             $a=$state['attempts'][$id]??null;
             if(!$a || $a['ida']!==$ida) throw new Failure('PAYMENT_NOT_FOUND',404);
-            $this->refreshAccreditation($a,$invoice);
-            $state['attempts'][$id]=$a;$save();return paymentPublic($a);
+            return $a;
         });
+        return paymentPublic($this->checkedAccreditation($a,$invoice));
     }
-    private function refreshAccreditation(array &$a,callable $invoice): void {
-        if($a['state']!=='CONFIRMED' || time()-($a['accreditation_checked_at']??0)<5) return;
+    private function checkedAccreditation(array $a,callable $invoice): array {
+        if($a['state']!=='CONFIRMED' || time()-($a['accreditation_checked_at']??0)<5) return $a;
+        $previous=$a;
         $a['accreditation_checked_at']=time();
         try {
             $row=$invoice($a['idt']);$this->assertPostingInvoice($row,$a,$a['ida']);
             $a['accreditation_state']=$row['Estado']==='PAGADA'?'SETTLED':'WAITING';
         } catch(\Throwable) {$a['accreditation_state']='UNKNOWN';}
+        return $this->store->transaction(function(&$state,$save) use($previous,$a) {
+            $id=$a['attempt_id'];
+            if($state['attempts'][$id]!==$previous) return $state['attempts'][$id];
+            $state['attempts'][$id]=$a;
+            $save();
+            return $a;
+        });
     }
     public function create(int $ida,string $idt,callable $invoice): array {
         if($ida<1) throw new Failure('FORBIDDEN',403);
-        $result=$this->store->transaction(function(&$state,$save) use($ida,$idt,$invoice) {
+        $row=$invoice();
+        $result=$this->store->transaction(function(&$state,$save) use($ida,$idt,$row) {
             // Never clear a pending/unknown/confirmed attempt merely because Phantom is still IMPAGA.
-            $row=$invoice();
             if(invoiceId($row['IDT']??null)!==$idt || (isset($row['IDA']) && !in_array($row['IDA'],[$ida,(string)$ida],true))) throw new Failure('INVOICE_OWNERSHIP',403);
             if(($row['Estado']??null)!=='IMPAGA') throw new Failure('PAYMENT_NOT_UNPAID',409);
             $cents=paymentCents($row['Total']??null);$cpe=$row['SIRO_CE']??null;
@@ -164,11 +177,17 @@ final class Payments {
                 if($a['cents']!==$cents || $a['cpe']!==$cpe) throw new Failure('PAYMENT_INVOICE_CHANGED',409);
                 return paymentPublic($a); // Existing checkout must pass resume's fresh checks.
             }
-            if(count($state['attempts'])>=10000) throw new Failure('PAYMENT_STORAGE_LIMIT');
+            // Keep all reservations, including uncertain attempts. Leave headroom
+            // for JSON decoding and atomic saves on this single PHP host.
+            $count=count($state['attempts']);
+            if($count>=8000 && $count%500===0) error_log('mi-usittel event=PAYMENT_STORAGE_HIGH attempts='.$count);
+            $memory=ini_parse_quantity(ini_get('memory_limit'));
+            if($memory>0 && memory_get_usage(true)>$memory*0.65) throw new Failure('PAYMENT_STORAGE_LIMIT');
             $recent=array_filter($state['attempts'],fn($a)=>$a['ida']===$ida && strtotime($a['created_at'])>time()-900);
             if(count($recent)>=5) throw new Failure('PAYMENT_RATE_LIMIT',429);
             $next=max($this->s['receipt_start'],($state['counters'][$cpe]??($this->s['receipt_start']-1))+1);
             if($next>$this->s['receipt_end']) throw new Failure('PAYMENT_SEQUENCE_EXHAUSTED');
+            if($this->s['receipt_end']-$next<5) error_log('mi-usittel event=PAYMENT_SEQUENCE_LOW');
             do {$id=bin2hex(random_bytes(16));} while(isset($state['attempts'][$id]));
             do {$receipt=(string)random_int(100000000000000,999999999999999).str_pad((string)$next,5,'0',STR_PAD_LEFT);} while(in_array($receipt,array_column($state['attempts'],'receipt'),true));
             $now=gmdate('c');$a=['attempt_id'=>$id,'ida'=>$ida,'idt'=>$idt,'cents'=>$cents,'cpe'=>$cpe,'receipt'=>$receipt,
@@ -176,66 +195,100 @@ final class Payments {
                 'posting_reference'=>null,'posted_at'=>null,'created_at'=>$now,'updated_at'=>$now,'checked_at'=>0,
                 'auto_promise_eligible'=>$this->promise!==null];
             $state['counters'][$cpe]=$next;$state['attempts'][$id]=$a;$save(); // Durable reservation BEFORE the external POST.
-            try {
-                $r=$this->siro->create(paymentRequest($a,$this->s));
-                $hash=$r['Hash']??null;$url=$r['Url']??$r['URL']??null;
-                if(!is_string($hash) || !is_string($url) || $url!==siroCheckout($hash)) throw new Failure('SIRO_CHECKOUT');
-                $a['hash']=$hash;$a['state']='PENDING';
-            } catch(\Throwable) {$a['state']='UNCONFIRMED';}
-            $a['updated_at']=gmdate('c');$state['attempts'][$id]=$a;$save();
+            return ['reservation'=>$a];
+        });
+        if(!isset($result['reservation'])) {
+            return $result['can_resume'] ? $this->resume($ida,$result['attempt_id'],$invoice) : $result;
+        }
+        // Only the creator of the durable reservation can send this POST.
+        $reservation=$result['reservation'];
+        $a=$reservation;
+        try {
+            $r=$this->siro->create(paymentRequest($a,$this->s));
+            $hash=$r['Hash']??null;$url=$r['Url']??$r['URL']??null;
+            if(!is_string($hash) || !is_string($url) || $url!==siroCheckout($hash)) throw new Failure('SIRO_CHECKOUT');
+            $a['hash']=$hash;$a['state']='PENDING';
+        } catch(\Throwable $error) {
+            $a['state']='UNCONFIRMED';
+            $reason=$error instanceof Failure && in_array($error->kind,['SIRO_SESSION','SIRO_TIMEOUT','SIRO_NETWORK','SIRO_HTTP','SIRO_FORMAT','SIRO_CHECKOUT'],true) ? $error->kind : 'UNEXPECTED';
+            error_log('mi-usittel event=SIRO_CREATE_'.$reason.' ref='.substr($a['attempt_id'],0,10));
+        }
+        return $this->store->transaction(function(&$state,$save) use($reservation,$a) {
+            $id=$a['attempt_id'];
+            if($state['attempts'][$id]!==$reservation) return paymentPublic($state['attempts'][$id]);
+            $a['updated_at']=gmdate('c');
+            $state['attempts'][$id]=$a;
+            $save();
             return paymentPublic($a,true);
         });
-        return $result['can_resume'] && !isset($result['checkout_url'])
-            ? $this->resume($ida,$result['attempt_id'],$invoice) : $result;
     }
     public function reconcile(int $ida,string $id,bool $force=false): array {
         if($ida<1 || !preg_match('/^[a-f0-9]{32}$/D',$id)) throw new Failure('FORBIDDEN',403);
-        return $this->store->transaction(function(&$state,$save) use($ida,$id,$force) {
+        $check=fn()=>$this->checkAttempt($ida,$id,$force);
+        return $this->store instanceof PaymentStore ? $this->store->checking($id,$check) : $check();
+    }
+    private function checkAttempt(int $ida,string $id,bool $force): array {
+        $snapshot=$this->store->transaction(function(&$state,$save) use($ida,$id,$force) {
             $a=$state['attempts'][$id]??null;
             if(!$a || $a['ida']!==$ida) throw new Failure('PAYMENT_NOT_FOUND',404);
             if($a['state']==='CONFIRMED') {
                 $this->confirmedPromise($state,$a,$save);return paymentPublic($a);
             }
             if(!$force && time()-$a['checked_at']<5) return paymentPublic($a);
+            // A concurrent create owns the POST until its transport timeout.
+            if($a['state']==='CREATING' && strtotime($a['created_at'])>time()-110) return paymentPublic($a);
+            return ['attempt'=>$a];
+        });
+        if(!isset($snapshot['attempt'])) return $snapshot;
+        $previous=$snapshot['attempt'];
+        $a=$this->queryStatus($previous);
+        return $this->store->transaction(function(&$state,$save) use($id,$previous,$a) {
+            // Ignore late replies when another request already updated this attempt.
+            if($state['attempts'][$id]!==$previous) return paymentPublic($state['attempts'][$id]);
             $a['checked_at']=time();
-            $stage='CONSULT';
-            try {
-                $rows=$this->siro->consult($a);
-                if(!array_is_list($rows) || count($rows)>100) throw new Failure('SIRO_FORMAT');
-                $matches=[];
-                foreach($rows as $row) {
-                    if(!is_array($row) || !is_array($row['Request']??null)) throw new Failure('SIRO_FORMAT');
-                    if(($row['Request']['nro_comprobante']??null)===$a['receipt']) $matches[]=$row;
-                }
-                if(count($matches)>1) throw new Failure('PAYMENT_AMBIGUOUS');
-                if(count($matches)===1) {
-                    $v=paymentResult($matches[0],$a,$this->s);
-                    $a['check_reason']='VERIFIED';
-                    if($a['hash']!==null) {
-                        $stage='RESULT';
-                        $result=$this->siro->result($a['hash'],$v['result_id']);
-                        $verified=paymentResult($result,$a,$this->s);
-                        if($verified['result_id']!==$v['result_id']) throw new Failure('PAYMENT_MISMATCH');
-                        $v=$verified;
-                        if(paymentBinRejected($matches[0]) && paymentBinRejected($result)) {
-                            $safeToRetry=noCompetingSiroPayment($rows,$a);
-                            $v['state']=$safeToRetry?'REJECTED':'UNCONFIRMED';
-                            $a['check_reason']=$safeToRetry?'VERIFIED_BIN_REJECTED':'VERIFIED_BIN_BLOCKED';
-                        }
-                    }
-                    $a['state']=$v['state'];$a['result_id']=$v['result_id'];
-                } else {$a['state']='UNCONFIRMED';$a['check_reason']='CONSULT_NO_MATCH';} // Absence never authorizes a new intent.
-            } catch(\Throwable $error) {
-                $a['state']='UNCONFIRMED';
-                $codes=['SIRO_FORMAT','SIRO_TIMEOUT','SIRO_NETWORK','SIRO_HTTP','SIRO_SESSION','SIRO_DATE','PAYMENT_MISMATCH','PAYMENT_AMBIGUOUS','PAYMENT_AMOUNT'];
-                $code=$error instanceof Failure && in_array($error->kind,$codes,true)?$error->kind:'UNEXPECTED';
-                $a['check_reason']=$stage.'_'.$code; // Fixed codes only; no raw response or sensitive data.
-            }
-            if($a['state']==='UNCONFIRMED') error_log('mi-usittel event=SIRO_CHECK_'.$a['check_reason']);
-            $a['updated_at']=gmdate('c');$state['attempts'][$id]=$a;$save();
+            $a['updated_at']=gmdate('c');
+            $state['attempts'][$id]=$a;
+            $save();
             $this->confirmedPromise($state,$a,$save);
             return paymentPublic($a);
         });
+    }
+    private function queryStatus(array $a): array {
+        $stage='CONSULT';
+        try {
+            $rows=$this->siro->consult($a);
+            if(!array_is_list($rows) || count($rows)>100) throw new Failure('SIRO_FORMAT');
+            $matches=[];
+            foreach($rows as $row) {
+                if(!is_array($row) || !is_array($row['Request']??null)) throw new Failure('SIRO_FORMAT');
+                if(($row['Request']['nro_comprobante']??null)===$a['receipt']) $matches[]=$row;
+            }
+            if(count($matches)>1) throw new Failure('PAYMENT_AMBIGUOUS');
+            if(count($matches)===1) {
+                $v=paymentResult($matches[0],$a,$this->s);
+                $a['check_reason']='VERIFIED';
+                if($a['hash']!==null) {
+                    $stage='RESULT';
+                    $result=$this->siro->result($a['hash'],$v['result_id']);
+                    $verified=paymentResult($result,$a,$this->s);
+                    if($verified['result_id']!==$v['result_id'] || ($v['state']==='CONFIRMED' && $verified['state']!=='CONFIRMED')) throw new Failure('PAYMENT_MISMATCH');
+                    $v=$verified;
+                    if(paymentBinRejected($matches[0]) && paymentBinRejected($result)) {
+                        $safeToRetry=noCompetingSiroPayment($rows,$a);
+                        $v['state']=$safeToRetry?'REJECTED':'UNCONFIRMED';
+                        $a['check_reason']=$safeToRetry?'VERIFIED_BIN_REJECTED':'VERIFIED_BIN_BLOCKED';
+                    }
+                }
+                $a['state']=$v['state'];$a['result_id']=$v['result_id'];
+            } else {$a['state']='UNCONFIRMED';$a['check_reason']='CONSULT_NO_MATCH';} // Absence never authorizes a new intent.
+        } catch(\Throwable $error) {
+            $a['state']='UNCONFIRMED';
+            $codes=['SIRO_FORMAT','SIRO_TIMEOUT','SIRO_NETWORK','SIRO_HTTP','SIRO_SESSION','SIRO_DATE','PAYMENT_MISMATCH','PAYMENT_AMBIGUOUS','PAYMENT_AMOUNT'];
+            $code=$error instanceof Failure && in_array($error->kind,$codes,true)?$error->kind:'UNEXPECTED';
+            $a['check_reason']=$stage.'_'.$code; // Fixed codes only; no raw response or sensitive data.
+        }
+        if ($a['state']==='UNCONFIRMED') error_log('mi-usittel event=SIRO_CHECK_'.$a['check_reason'].' ref='.substr($a['attempt_id'],0,10));
+        return $a;
     }
     // Called only by the explicit Pagar action. A verified cancellation can
     // replace a dead checkout; load/reconcile never creates a payment intent.
@@ -261,15 +314,16 @@ final class Payments {
         if(!$existing['can_resume']) return $existing;
         // Check for a confirmed payment before reopening the SAME checkout.
         // Empty/failed queries remain unknown, never evidence for a new intent.
-        $this->reconcile($ida,$id,true);
-        return $this->store->transaction(function(&$state) use($ida,$id,$invoice) {
+        $verified=$this->reconcile($ida,$id,true);
+        if(!$verified['can_resume']) return $verified;
+        $row=$invoice($verified['idt']);
+        return $this->store->transaction(function(&$state) use($ida,$id,$row) {
             $a=$state['attempts'][$id]??null;
             if(!$a || $a['ida']!==$ida) throw new Failure('PAYMENT_NOT_FOUND',404);
             if(!paymentPublic($a)['can_resume']) return paymentPublic($a);
             foreach($state['attempts'] as $other) {
                 if($other['ida']===$ida && $other['idt']===$a['idt'] && $other['state']==='CONFIRMED') return paymentPublic($other);
             }
-            $row=$invoice($a['idt']);
             if(invoiceId($row['IDT']??null)!==$a['idt'] || (isset($row['IDA']) && !in_array($row['IDA'],[$ida,(string)$ida],true))) throw new Failure('INVOICE_OWNERSHIP',403);
             if(($row['Estado']??null)!=='IMPAGA') throw new Failure('PAYMENT_NOT_UNPAID',409);
             if(paymentCents($row['Total']??null)!==$a['cents'] || ($row['SIRO_CE']??null)!==$a['cpe']) throw new Failure('PAYMENT_INVOICE_CHANGED',409);

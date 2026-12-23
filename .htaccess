@@ -2,8 +2,8 @@
 # USITTEL — Configuración Apache
 # ============================================================
 
-# ── Redirección Autogestión → Phantom ─────────────────────
-Redirect 302 /autogestion https://phantom.usittel.com.ar/PHANTOM/Includes/CRM/CRM_APP/login.php
+# Accesos históricos al portal de clientes
+RedirectMatch 302 "(?i)^/autogestion(?:/+(.*))?$" "https://mi.usittel.com.ar/$1"
 # Servir HTML y assets de texto como UTF-8 para respetar los acentos del sitio.
 AddDefaultCharset UTF-8
 AddType "text/html; charset=UTF-8" .html .htm

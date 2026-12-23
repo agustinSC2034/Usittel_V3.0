@@ -7,7 +7,9 @@ const pendingAccreditationNotice = 'Si ya pagaste, no vuelvas a pagar. El pago p
 
 export function paymentStatusBanner() {
   const focus = runtime.paymentFocus;
-  if (!focus || String(runtime.selectedServiceId) !== focus.serviceId) return '';
+  if (!focus || String(runtime.selectedServiceId) !== focus.serviceId) {
+    return runtime.paymentError ? operationAlert('warning', 'Estado de pago pendiente', runtime.paymentError) : '';
+  }
   const focused = runtime.paymentItems.find(item => item.attempt_id === focus.attemptId);
   const attempt = runtime.paymentItems.find(item => item.idt === focused?.idt && item.state === 'CONFIRMED') || focused;
   if (!attempt) return '';
@@ -15,7 +17,10 @@ export function paymentStatusBanner() {
   if (attempt.state === 'REJECTED') return operationAlert('error', 'Pago rechazado', 'El pago no se completó y tu cuenta no tuvo cambios.');
   if (focus.fromReturn && attempt.state !== 'CONFIRMED' && (focus.checking || !canResumePayment(attempt))) {
     const title = focus.checking ? 'Verificando tu pago…' : 'Todavía no pudimos confirmar tu pago';
-    return `<div role="status">${operationAlert('info', title, 'No vuelvas a pagar esta factura.')}</div>`;
+    const reference = String(attempt.attempt_id).slice(0, 10);
+    const detail = focus.checking ? 'No vuelvas a pagar esta factura.' :
+      `No vuelvas a pagar esta factura. Si necesitás ayuda, indicá a Soporte la referencia ${reference}.`;
+    return `<div role="status">${operationAlert('info', title, detail)}</div>`;
   }
   if (canResumePayment(attempt)) return operationAlert('info', 'Podés retomar tu pago', `${pendingAccreditationNotice} Si no completaste el pago, podés continuar desde la factura.`);
   if (attempt.state !== 'CONFIRMED') return operationAlert('warning', 'Estamos verificando tu pago', 'Por favor, aguardá unos minutos mientras actualizamos el estado de tu cuenta. No vuelvas a pagar esta factura por ahora.');

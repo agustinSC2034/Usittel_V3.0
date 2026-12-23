@@ -240,11 +240,21 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
         if($route==='payments') jsonReply(['items'=>$payments->list($ida,fn(string $idt)=>$ph->invoiceById($ida,$idt))]);
         $b=body();$field=$route==='payment-create'?'idt':'attempt_id';
         if(array_keys($b)!==[$field] || !is_string($b[$field])) throw new Failure('BAD_REQUEST',400);
+        $payableInvoice=static function(string $idt) use($ph,$ida): array {
+            $row=authorizedInvoice($ph,$ida,$idt);
+            if(($row['Estado']??null)==='IMPAGA') {
+                $debt=$ph->balance($ida)['debt'];
+                if($debt<=0 || paymentCents($debt)<paymentCents($row['Total']??null)) {
+                    throw new Failure('PAYMENT_BALANCE',409);
+                }
+            }
+            return $row;
+        };
         if($route==='payment-create') {
             if(!preg_match('/^[1-9][0-9]{0,19}$/D',$b['idt'])) throw new Failure('BAD_REQUEST',400);
-            jsonReply($payments->create($ida,$b['idt'],fn()=>authorizedInvoice($ph,$ida,$b['idt'])));
+            jsonReply($payments->create($ida,$b['idt'],fn()=>$payableInvoice($b['idt'])));
         }
-        if($route==='payment-resume') jsonReply($payments->open($ida,$b['attempt_id'],fn(string $idt)=>authorizedInvoice($ph,$ida,$idt)));
+        if($route==='payment-resume') jsonReply($payments->open($ida,$b['attempt_id'],$payableInvoice));
         $payments->reconcile($ida,$b['attempt_id']);
         jsonReply($payments->accreditation($ida,$b['attempt_id'],fn(string $idt)=>$ph->invoiceById($ida,$idt)));
     }
@@ -316,10 +326,11 @@ function fail(\Throwable $e): never {
         'BAD_REQUEST','FORBIDDEN'=>'La consulta no está permitida.',
         'PAYMENT_NOT_UNPAID'=>'Esta factura no está pendiente de pago.',
         'PAYMENT_INVOICE_CHANGED'=>'La factura cambió. Actualizamos sus datos; el intento anterior necesita revisión.',
-        'PAYMENT_RATE_LIMIT'=>'Esperá unos minutos antes de crear otro intento.',
-        'SIRO_DISABLED','SIRO_CONFIGURATION'=>'Los pagos SIRO no están habilitados en este laboratorio.',
-        'PAYMENT_CPE','PAYMENT_AMOUNT'=>'La factura no tiene datos válidos para iniciar el pago.',
-        'PAYMENT_SEQUENCE_EXHAUSTED'=>'No se pueden crear más intentos con la configuración actual.',
+        'PAYMENT_BALANCE'=>'El saldo es menor que el importe de la factura. Revisá Movimientos y consultá a Soporte antes de pagar.',
+        'PAYMENT_RATE_LIMIT'=>'Alcanzaste el límite de intentos. Revisá Movimientos y esperá 15 minutos.',
+        'SIRO_DISABLED','SIRO_CONFIGURATION'=>'El portal de pagos no está disponible. Contactá a Soporte.',
+        'PAYMENT_CPE','PAYMENT_AMOUNT'=>'Necesitamos revisar los datos de la factura. Contactá a Soporte con el período y el importe.',
+        'PAYMENT_SEQUENCE_EXHAUSTED','PAYMENT_STORAGE_LIMIT','PAYMENT_STORAGE'=>'No pudimos habilitar el pago. Consultá Movimientos y contactá a Soporte.',
         'PAYMENT_NOT_CONFIRMED'=>'SIRO todavía no confirmó este pago.',
         'PHANTOM_POSTING_DISABLED','PHANTOM_POSTING_CONFIGURATION'=>'La actualización en Phantom no está habilitada en este laboratorio.',
         'PHANTOM_PAYMENT_REJECTED','PHANTOM_PAYMENT_HTTP'=>'Phantom no confirmó la actualización. El pago queda pendiente de revisión.',

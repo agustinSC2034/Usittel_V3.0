@@ -72,6 +72,8 @@ button,a{cursor:pointer;color:white;background:#08745b;border:none;text-decorati
 table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:12px 6px;text-align:left;border-bottom:1px solid #e6eeee}
 td:nth-child(2){white-space:nowrap;font-weight:600}code{font-size:14px}form{justify-content:flex-start}.login{max-width:440px;margin:10vh auto;padding:34px}.login p{margin:12px 0 24px}
 @media(max-width:800px){.cards{grid-template-columns:1fr 1fr;margin:15px 0}.split{grid-template-columns:1fr}article{margin:0;padding:14px}section{padding:15px}thead{display:none}td{display:block;padding:3px 0;border:0}td:before{content:attr(data-label);color:#526876;font-size:13px}tr{display:block;padding:12px 0;border-bottom:1px solid #dae4e5}article strong{font-size:26px}input{width:100%}.login{padding:18px}}
+.chart text{paint-order:stroke;stroke:white;stroke-width:4px;stroke-linejoin:round}
+@media(min-width:801px){.chart svg{max-height:360px}.trend .chart svg.week{max-width:860px;margin:auto}}
 nav img{width:134px;height:44px;object-fit:contain}
 .trend{margin-top:0}.trend h2{margin:0}.chart{overflow-x:auto;margin:12px 0}.chart svg{display:block;width:100%;min-width:520px}
 .trend details{margin-top:10px}.trend summary{color:#096c56;font-weight:600}.daily{max-height:270px;overflow:auto}
@@ -122,7 +124,7 @@ foreach (array_keys($trend) as $i=>$day) {
         $phases[$phase][0]+=$started;
         $phases[$phase][1]+=$ok;
     }
-    $x=round(58+($days===1?0.5:$i/($days-1))*($width-94),1);
+    $x=round(82+($days===1?0.5:$i/($days-1))*($width-120),1);
     $rate=$started?100*$ok/$started:null;
     $y=round(222-1.88*($rate??0),1);
     $label=date('d/m',strtotime($day));
@@ -136,9 +138,9 @@ if ($line) $segments[]=$line;
 <section class="trend">
 <div class="line"><h2>Conversión por día</h2><small>Confirmadas por SIRO / facturas iniciadas</small></div>
 <div class="chart">
-<svg viewBox="0 0 <?=$width?> 286" style="min-width:<?=$days<=7?0:($days<=30?760:1300)?>px" role="img" aria-label="Evolución diaria de la conversión. Detalle por día debajo del gráfico." font-size="<?=$days<=7?18:15?>" fill="#496370">
+<svg class="<?=$days<=7?'week':'series'?>" viewBox="0 0 <?=$width?> 286" style="min-width:<?=$days<=7?0:($days<=30?760:1300)?>px" role="img" aria-label="Evolución diaria de la conversión. Detalle por día debajo del gráfico." font-size="<?=$days<=7?16:15?>" fill="#496370">
 <?php foreach([0,25,50,75,100] as $tick): $gy=222-1.88*$tick;?>
-<text x="48" y="<?=$gy+5?>" text-anchor="end"><?=$tick?>%</text>
+<text x="47" y="<?=$gy+5?>" text-anchor="end"><?=$tick?>%</text>
 <path d="M58 <?=$gy?> H<?=$width-20?>" stroke="#dce6e6" stroke-dasharray="4 4"/>
 <?php endforeach?>
 <?php foreach($segments as $segment): if(count($segment)<2) continue; ?>
@@ -151,7 +153,7 @@ if ($line) $segments[]=$line;
 <?php endif?>
 <?php if($started):?>
 <circle cx="<?=$x?>" cy="<?=$y?>" r="<?=$days<=7?7:5?>" fill="<?=$day===$today?'white':'#087860'?>" stroke="#087860" stroke-width="2"><title><?=$label?> · <?=$pct?> · <?=$ok?> de <?=$started?></title></circle>
-<?php if ($days<=7):?><text x="<?=$x?>" y="<?=$y-14?>" text-anchor="middle" fill="#075640" font-weight="bold"><?=$pct?></text><?php endif?>
+<?php if ($days<=7):?><text x="<?=$x?>" y="<?=$y-16?>" text-anchor="middle" fill="#075640" font-weight="bold"><?=$pct?></text><?php endif?>
 <?php endif?>
 <?php if(($i%$step===0 && $days-1-$i>=$step/2)||$i===$days-1):?>
 <text x="<?=$x?>" y="250" text-anchor="middle"><?=$label?></text>
@@ -182,5 +184,5 @@ $before=100*$phases[0][1]/$phases[0][0];$after=100*$phases[1][1]/$phases[1][0];?
 <?php endforeach?></tbody></table>
 <div class="line"><p><?=$total?"Página $page de $pages":'Sin resultados para estos filtros.'?></p>
 <?php foreach([-1=>'Anterior',1=>'Siguiente'] as $delta=>$label) if ($page+$delta>0 && $page+$delta<=$pages):?><a href="?<?=esc(http_build_query(['days'=>$days,'q'=>$search,'status'=>$filter,'page'=>$page+$delta]))?>"><?=$label?></a><?php endif?></div></section>
-<p>Se cuentan intentos registrados por Mi USITTEL en el período. Una factura con varios intentos cuenta una sola vez para la conversión. Confirmado significa que SIRO informó éxito. El estado puede demorar en actualizarse si el cliente no vuelve al portal. No incluye errores anteriores al registro del intento ni otros canales de pago.</p>
+<p>Se cuentan intentos registrados por Mi USITTEL en el período. Una factura con varios intentos cuenta una sola vez para la conversión. Confirmado significa que SIRO informó éxito. Incluye 23 confirmaciones recuperadas de SIRO el 23/12/2026 cuando corresponden al período. Otros intentos pueden quedar pendientes si el cliente no vuelve al portal. No incluye errores anteriores al registro del intento ni otros canales de pago.</p>
 <?php endif?></main></html>

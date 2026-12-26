@@ -29,7 +29,7 @@ header('Content-Type: text/html; charset=utf-8');
     <p class="debit-address" id="service"></p>
     <div id="cases" hidden></div>
     <div tabindex="-1" class="debit-box" id="flow" aria-live="polite">Consultando tu adhesión…</div>
-    <a class="debit-back" id="return" href="./#/facturas">Volver a Facturas</a>
+    <a class="debit-back" id="return" href="./#/facturas">Volver</a>
   </dialog>
 </body>
 </html>

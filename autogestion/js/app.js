@@ -37,6 +37,7 @@ let retryTimer;
 let returnListRetries = 0;
 let historyLoading = null;
 let serviceBusy = false;
+let failedSelection = null;
 let resyncingService = false;
 let repaintOnClose = false;
 // Navigation hint only; authorization and all outcome checks remain on the server.
@@ -47,6 +48,7 @@ if (runtime.returnAttempt) {
   history.replaceState({ ...history.state, paymentReturn: runtime.returnAttempt }, '', '#/facturas');
 }
 function applyServices(data) {
+  failedSelection = null;
   if (typeof data.debit_enrollment === 'boolean') runtime.debitEnrollment = data.debit_enrollment;
   runtime.debitSandbox = data.debit_sandbox === true && data.mode === 'demo' && location.host === '127.0.0.1:4197';
   if (typeof data.payments_enabled === 'boolean') runtime.paymentsEnabled = data.payments_enabled;
@@ -477,9 +479,12 @@ document.addEventListener('click', async event => {
     openDialog('Elegí un servicio', `<div class="service-options">${runtime.services.map(s => `<button type="button" class="service-option" data-action="select-service" data-id="${e(s.id)}" aria-pressed="${s.id === runtime.selectedServiceId}"><strong>${s.id === runtime.selectedServiceId ? '&#10003; ' : ''}${contractLabel(s)}</strong></button>`).join('')}</div>`);
     return;
   }
-  if (action === 'select-service') {
+  const retrySelection = action === 'retry' && failedSelection?.generation === dataGeneration;
+  if (action === 'select-service' || retrySelection) {
     if (serviceBusy || openingCheckout) return;
-    if (target.dataset.id === String(runtime.selectedServiceId)) return dialog.close();
+    const serviceId = retrySelection ? failedSelection.id : target.dataset.id;
+    if (serviceId === String(runtime.selectedServiceId) && !failedSelection) return dialog.close();
+    failedSelection = null;
     // An unmatched SIRO return can belong to a different service. Keep looking
     // only in the service the customer explicitly chooses.
     history.replaceState({ ...history.state, paymentReturn: runtime.returnAttempt }, '');
@@ -489,13 +494,18 @@ document.addEventListener('click', async event => {
     serviceBusy = true; ++dataGeneration; clearData(); runtime.loading = true; runtime.error = ''; render();
     const generation = dataGeneration;
     try {
-      const selected = await request('select-service', { serviceId: target.dataset.id });
+      const selected = await request('select-service', { serviceId });
       if (generation !== dataGeneration || !authenticated) return;
+      if (String(selected.selectedServiceId) !== serviceId) throw new Error('No pudimos cambiar de servicio.');
       applyServices(selected);
       await loadOverview();
     } catch (error) {
       if (generation !== dataGeneration) return;
-      runtime.loading = false; runtime.error = error.message; await handleError(error); render();
+      runtime.loading = false;
+      if (isSessionError(error)) return await handleError(error);
+      failedSelection = { id: serviceId, generation };
+      runtime.error = 'No pudimos cambiar al servicio ' + serviceId + '.';
+      render();
     }
     finally { serviceBusy = false; }
     return;
@@ -718,9 +728,8 @@ document.addEventListener('click', async event => {
         await boot();
         if (authenticated) toast('La sesión cambió. Volvé a cerrar sesión.');
       } else {
-        resetCentralChatIdentity();
-        toast(error.message);
-        target.disabled = false;
+        // A lost logout response can mean either session state. Rebuild only from reads.
+        await boot({ verifyLogout: true });
       }
     }
     return;
@@ -1143,7 +1152,7 @@ async function loadOverview() {
     if (generation === dataGeneration) { runtime.loading = false; render(); }
   }
 }
-async function boot() {
+async function boot({ verifyLogout = false } = {}) {
   const generation = ++dataGeneration;
   clearTimeout(retryTimer);
   resetCentralChatIdentity({ suspend: true });
@@ -1161,6 +1170,11 @@ async function boot() {
     await initialize(session.mode);
     if (generation !== dataGeneration) return;
     applyServices(session); authenticated = session.authenticated;
+    if (verifyLogout && !authenticated) {
+      clearSession();
+      announceLogout();
+      return;
+    }
     if (!authenticated) resyncingService = false;
     if (authenticated) {
       if (notificationRoute && !runtime.returnAttempt && !resumeBilling) {
@@ -1174,6 +1188,7 @@ async function boot() {
     demoStrip.textContent = session.mode === 'demo' ? 'Vista de prueba · Datos de ejemplo' : '';
     demoStrip.hidden = session.mode !== 'demo';
     if (authenticated && runtime.mode === 'phantom') await loadOverview(); else render();
+    if (verifyLogout && authenticated) toast('No pudimos cerrar la sesión. Volvé a intentar.');
   } catch(error) {
     if (generation !== dataGeneration) return;
     authenticated = false; applyServices({ payments_enabled: false, phantom_posting_enabled: false, payment_history_enabled: false }); clearData();

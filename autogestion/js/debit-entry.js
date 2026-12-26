@@ -216,13 +216,37 @@ async function recheckDebit(reason) {
   panel.querySelector('#refresh').onclick = load;
 }
 
+// Across quick reopens retain only timing, never account details or authorization nonces.
+async function readEnrollment() {
+  const endpoint = route('debit-info');
+  if (lab || preview) {
+    lastLookup = Date.now();
+    return request(endpoint, startPreview ? { newPreview: true } : {});
+  }
+  const key = 'debit-read:' + location.hash.slice(1);
+  let previous = lastLookup;
+  try { previous = Math.max(previous, Number(sessionStorage.getItem(key)) || 0); } catch {}
+  for (let attempt = 0; ; attempt++) {
+    const remaining = Math.min(2100, previous + 2100 - Date.now());
+    if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+    if (departed) return;
+    lastLookup = Date.now();
+    try { sessionStorage.setItem(key, String(lastLookup)); } catch {}
+    try { return await request(endpoint, {}); }
+    catch (error) {
+      if (attempt || error.code !== 'SERVICE_RATE_LIMIT') throw error;
+      previous = Date.now();
+    }
+  }
+}
+
 async function load() {
   if (busy) return;
   lock(true); number = ''; nonce = '';
   show('<p role="status">Consultando tu adhesión…</p>');
   try {
-    lastLookup = Date.now();
-    const info = await request(route('debit-info'), startPreview ? { newPreview: true } : {});
+    const info = await readEnrollment();
+    if (departed) return;
     startPreview = false;
     if (preview && info.source !== 'simulacion') { result({ state: 'review' }); return; }
     if (lab && (info.source !== (offline ? 'simulacion' : 'homologacion') || info.type !== sample)) {
@@ -237,6 +261,7 @@ async function load() {
       else show('<p>La adhesión todavía no está disponible para este servicio.</p>');
     }
   } catch (err) {
+    if (departed) return;
     if (err.code === 'DEBIT_SERVICE') {
       show('<p>El débito automático requiere un servicio activo.</p><a class="debit-link" href="./#/soporte">Ir a Soporte</a>');
     } else if (!staleValidation(err)) result({});

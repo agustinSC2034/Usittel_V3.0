@@ -1,4 +1,5 @@
 module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,config,settings,sleep,base})=>{
+  const displayed=cents=>({headers:{'X-Displayed-Cents':String(cents)}});
   const physical=route=>{const [name,query]=route.split('?',2);const params=new URLSearchParams(query||'');params.set('route',name);return base.replace(/\/api\/$/,'/api.php')+'?'+params.toString();};
   const configured=(idle=900)=>settings('phantom',idle).replace("'mode'=>'phantom'","'mode'=>'phantom','siro'=>['enabled'=>true,'user'=>'fixture-user','password'=>'fixture-password','return_base'=>'http://127.0.0.1:4174/autogestion','receipt_start'=>70000,'receipt_end'=>70020]");
   fs.writeFileSync(config,configured());clearRate();scenario('normal');
@@ -16,11 +17,20 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   scenario('invalid-invoice');r=await u.call('payment-create',{idt:'123'});check('pago rechaza estado/importes no confirmados',()=>assert.equal(r.status,409));
   for (const balance of ['normal','zero','credit']) {
     scenario(balance);
-    const blocked=await u.call('payment-create',{idt:'123'});
+    const blocked=await u.call('payment-create',{idt:'123'},displayed(2000025));
     check('sin cobro superior al saldo: '+balance,()=>assert.equal(blocked.data.error.code,'PAYMENT_BALANCE'));
   }
   fs.writeFileSync(path.join(dir,'payment-invoice-total'),'12500.75');
-  scenario('normal');const [a,b]=await Promise.all([u.call('payment-create',{idt:'123'}),u.call('payment-create',{idt:'123'})]);
+  scenario('normal');
+  for (const stale of [undefined, 910050, 1250074, 1250076, '12500.75', -1]) {
+    const changed=await u.call('payment-create',{idt:'123'},stale===undefined?{}:displayed(stale));
+    check('importe no coincide o no está disponible, nunca se reserva ni se envía '+stale,()=>{
+      assert.equal(changed.status,409,changed.text);
+      assert.equal(changed.data.error.code,stale===undefined?'PAYMENT_REFRESH_REQUIRED':'PAYMENT_INVOICE_CHANGED');
+      assert.equal(fs.existsSync(path.join(dir,'siro-fixture-request.json')),false);
+    });
+  }
+  const [a,b]=await Promise.all([u.call('payment-create',{idt:'123'},displayed(1250075)),u.call('payment-create',{idt:'123'},displayed(1250075))]);
   check('dos requests devuelven un único intento y checkout oficial',()=>{
     assert.equal(a.status,200);assert.equal(a.data.attempt_id,b.data.attempt_id);assert.equal(a.data.state,'PENDING');
     assert.match(a.data.checkout_url,/^https:\/\/siropagos\.bancoroela\.com\.ar\/Home\/Pago\/[a-f0-9]{64}$/);
@@ -39,7 +49,7 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   const fixtureState=JSON.parse(fs.readFileSync(attemptFile,'utf8'));
   fixtureState.attempts[a.data.attempt_id].checked_at=0;fs.writeFileSync(attemptFile,JSON.stringify(fixtureState));
   scenario('cancelled');r=await u.call('payment-reconcile',{attempt_id:a.data.attempt_id});check('cancelación real se consulta backend',()=>assert.equal(r.data.state,'CANCELLED'));
-  scenario('normal');r=await u.call('payment-create',{idt:'123'});const second=r.data;
+  scenario('normal');r=await u.call('payment-create',{idt:'123'},displayed(1250075));const second=r.data;
   check('cancelación permite intento nuevo',()=>assert.notEqual(second.attempt_id,a.data.attempt_id));
   await u.call('logout',{});const recovered=jar();clearRate();await login(recovered);scenario('confirmed');
   r=await recovered.call('payment-reconcile',{attempt_id:second.attempt_id});
@@ -59,12 +69,12 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   r=postA;
   check('pestañas antiguas y requests simultáneos no pueden imputar',()=>{assert.equal(postA.status,409);assert.equal(postB.status,409);assert.equal(postA.data.error.code,'PHANTOM_POSTING_DISABLED');assert.equal(fs.existsSync(path.join(dir,'phantom-post-calls')),false);});
   r=await recovered.call('payments');check('confirmado espera rendición sin atribuir imputación',()=>{const p=r.data.items.find(p=>p.attempt_id===second.attempt_id);assert.equal(p.state,'CONFIRMED');assert.equal(p.accreditation_state,'WAITING');assert.equal(p.can_post_to_phantom,false);});
-  r=await recovered.call('payment-create',{idt:'123'});check('no permite otro cobro mientras espera rendición',()=>{assert.equal(r.status,200);assert.equal(r.data.attempt_id,second.attempt_id);assert.equal(r.data.checkout_url,undefined);});
+  r=await recovered.call('payment-create',{idt:'123'},displayed(1250075));check('no permite otro cobro mientras espera rendición',()=>{assert.equal(r.status,200);assert.equal(r.data.attempt_id,second.attempt_id);assert.equal(r.data.checkout_url,undefined);});
   // External native settlement, no call to the portal's writer.
   fs.writeFileSync(path.join(dir,'phantom-posted'),'native');
   const durable=JSON.parse(fs.readFileSync(attemptFile,'utf8'));durable.attempts[second.attempt_id].accreditation_checked_at=0;fs.writeFileSync(attemptFile,JSON.stringify(durable));
   r=await recovered.call('payments');check('rendición nativa salda factura mediante lectura sin segundo recibo',()=>{const p=r.data.items.find(p=>p.attempt_id===second.attempt_id);assert.equal(p.accreditation_state,'SETTLED');assert.equal(p.phantom_payment_posted,false);assert.equal(fs.existsSync(path.join(dir,'phantom-post-calls')),false);});
-  r=await recovered.call('payment-create',{idt:'123'});check('factura saldada no vuelve a cobrarse',()=>assert.equal(r.status,409));
+  r=await recovered.call('payment-create',{idt:'123'},displayed(1250075));check('factura saldada no vuelve a cobrarse',()=>assert.equal(r.status,409));
   r=await recovered.call('overview');check('saldo permanece exactamente como lo informa Phantom',()=>{assert.equal(r.data.account.debt,12500.75);assert.equal(r.data.invoices.items[0].status,'Pagada');});
   await recovered.call('logout',{});r=await recovered.call('payments');check('logout bloquea lectura de intentos',()=>assert.equal(r.status,401));
   fs.writeFileSync(config,configured(1));clearRate();const expired=jar();await login(expired);await sleep(1100);r=await expired.call('payment-create',{idt:'123'});
@@ -86,7 +96,7 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
     r=await multi.call('payment-create',body);check('IDA e importe del navegador rechazados en multicontrato',()=>assert.equal(r.status,400));
   }
   await multi.call('invoices');
-  const [multiA,multiB]=await Promise.all([multi.call('payment-create',{idt:'500'}),multi.call('payment-create',{idt:'500'})]);
+  const [multiA,multiB]=await Promise.all([multi.call('payment-create',{idt:'500'},displayed(1000)),multi.call('payment-create',{idt:'500'},displayed(1000))]);
   check('contrato seleccionado crea un solo intento con importe backend',()=>{
     assert.equal(multiA.status,200,multiA.text);assert.equal(multiB.status,200,multiB.text);
     assert.equal(multiA.data.attempt_id,multiB.data.attempt_id);assert.equal(multiA.data.amount,10);
@@ -95,27 +105,29 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   });
   r=await multi.call('payment-resume',{attempt_id:multiA.data.attempt_id},{noCsrf:true});check('continuar pago exige CSRF',()=>assert.equal(r.status,403));
   r=await multi.call('payment-resume',{attempt_id:second.attempt_id});check('no permite retomar intento de otro contrato',()=>assert.equal(r.status,404));
-  const [resumeA,resumeB]=await Promise.all([multi.call('payment-resume',{attempt_id:multiA.data.attempt_id}),multi.call('payment-resume',{attempt_id:multiA.data.attempt_id})]);
+  r=await multi.call('payment-resume',{attempt_id:multiA.data.attempt_id},displayed(999));
+  check('no se reabre checkout con un importe distinto al mostrado',()=>{assert.equal(r.status,409);assert.equal(r.data.error.code,'PAYMENT_INVOICE_CHANGED');assert.equal(r.data.checkout_url,undefined);});
+  const [resumeA,resumeB]=await Promise.all([multi.call('payment-resume',{attempt_id:multiA.data.attempt_id},displayed(1000)),multi.call('payment-resume',{attempt_id:multiA.data.attempt_id},displayed(1000))]);
   check('cerrar checkout y retomarlo conserva intento y enlace, sin segundo create',()=>{
     assert.equal(resumeA.status,200,resumeA.text);assert.equal(resumeB.status,200,resumeB.text);
     assert.equal(resumeA.data.attempt_id,multiA.data.attempt_id);assert.equal(resumeB.data.attempt_id,multiA.data.attempt_id);
     assert.equal(resumeA.data.checkout_url,multiA.data.checkout_url);assert.equal(resumeB.data.checkout_url,multiA.data.checkout_url);
   });
-  fs.writeFileSync(path.join(dir,'siro-scenario'),'query-timeout');r=await multi.call('payment-resume',{attempt_id:multiA.data.attempt_id});
+  fs.writeFileSync(path.join(dir,'siro-scenario'),'query-timeout');r=await multi.call('payment-resume',{attempt_id:multiA.data.attempt_id},displayed(1000));
   check('consulta fallida conserva Pagar con el mismo checkout, nunca otro intento',()=>{assert.equal(r.data.state,'UNCONFIRMED');assert.equal(r.data.can_resume,true);assert.equal(r.data.checkout_url,multiA.data.checkout_url);});
   fs.writeFileSync(path.join(dir,'siro-scenario'),'empty');
   r=await multi.call('payment-reconcile',{attempt_id:multiA.data.attempt_id});
   check('consulta vacía no significa pago ni cancelación: conserva recuperación',()=>{assert.equal(r.data.state,'UNCONFIRMED');assert.equal(r.data.can_resume,true);assert.equal(r.data.can_post_to_phantom,false);});
   const reopened=jar();await login(reopened);await reopened.call('select-service',{serviceId:'5'});await reopened.call('invoices');
   r=await reopened.call('payments');check('cerrar y volver a ingresar recupera Pagar automáticamente',()=>{assert.equal(r.data.items[0].can_resume,true);assert.equal(r.data.items[0].attempt_id,multiA.data.attempt_id);assert.equal(r.data.items[0].checkout_url,undefined);});
-  const [unknownA,unknownB]=await Promise.all([reopened.call('payment-resume',{attempt_id:multiA.data.attempt_id}),multi.call('payment-resume',{attempt_id:multiA.data.attempt_id})]);
+  const [unknownA,unknownB]=await Promise.all([reopened.call('payment-resume',{attempt_id:multiA.data.attempt_id},displayed(1000)),multi.call('payment-resume',{attempt_id:multiA.data.attempt_id},displayed(1000))]);
   check('dos sesiones retoman UNCONFIRMED con un único intento y enlace',()=>{for(const response of [unknownA,unknownB]) {assert.equal(response.status,200,response.text);assert.equal(response.data.attempt_id,multiA.data.attempt_id);assert.equal(response.data.checkout_url,multiA.data.checkout_url);}});
   const savedAttempts=JSON.parse(fs.readFileSync(path.join(dir,'siro-attempts.json'),'utf8'));
   check('recuperación no reserva otro comprobante ni crea otro intento SIRO',()=>assert.equal(Object.values(savedAttempts.attempts).filter(a=>a.ida===5 && a.idt==='500').length,1));
   fs.writeFileSync(path.join(dir,'siro-scenario'),'cancel-next-check');
   r=await multi.call('payment-resume',{attempt_id:multiA.data.attempt_id},{noCsrf:true});
   check('renovar un enlace también exige CSRF',()=>assert.equal(r.status,403));
-  const [renewA,renewB]=await Promise.all([reopened.call('payment-resume',{attempt_id:multiA.data.attempt_id}),multi.call('payment-resume',{attempt_id:multiA.data.attempt_id})]);
+  const [renewA,renewB]=await Promise.all([reopened.call('payment-resume',{attempt_id:multiA.data.attempt_id},displayed(1000)),multi.call('payment-resume',{attempt_id:multiA.data.attempt_id},displayed(1000))]);
   check('cancelación detectada al tocar Pagar renueva una sola vez, incluso desde dos sesiones',()=>{
     assert.equal(renewA.status,200,renewA.text);assert.equal(renewB.status,200,renewB.text);
     assert.notEqual(renewA.data.attempt_id,multiA.data.attempt_id);assert.equal(renewA.data.attempt_id,renewB.data.attempt_id);

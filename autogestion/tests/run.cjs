@@ -502,6 +502,15 @@ async function login(j,user='000001',password=' 00Lab-fixture! ') {await j.call(
   check('logs sin secretos',()=>assert.doesNotMatch(stderr,/00Lab-fixture|fixture-api-secret|fixture-technical-token|do-not-expose/));
   fs.writeFileSync(config,settings());clearRate();scenario('normal');
   await require('./invoices.cjs')({jar,scenario,check,login,assert,fs,path,dir,clearRate,config,settings,sleep});
+  clearRate();scenario('portal-auth-failure');
+  const partial=jar();const partialLogin=await login(partial);
+  for (const reply of [partialLogin,await partial.call('bootstrap')]) {
+    check('historial inaccesible no se anuncia como historial vacío',()=>{
+      assert.equal(reply.data.payment_history_enabled,false);
+      assert.equal(reply.data.payment_history_unavailable,true);
+    });
+  }
+  await partial.call('logout',{});clearRate();scenario('normal');
   await require('./payment-api.cjs')({jar,scenario,check,login,assert,fs,path,dir,clearRate,config,settings,sleep,base});
   await require('./service-features-api.cjs')({jar,scenario,check,login,assert,fs,path,dir,clearRate,config,settings});
   await require('./services-api.cjs')({jar,scenario,check,login,assert,fs,path,dir,clearRate,config,settings,sleep});

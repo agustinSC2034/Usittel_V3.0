@@ -1,14 +1,14 @@
 import { requestTracking } from './service-view.js';
 import { openDebit } from './debit.js';
 import { request, invoicePdf, paymentReceiptPdf } from './api.js';
-import { customer, invoices, ticket, money, runtime, initialize, clearData, applyOverview, appendInvoices, planLabel, addressLabel } from './data.js';
+import { customer, invoices, ticket, money, cents, runtime, initialize, clearData, applyOverview, appendInvoices, planLabel, addressLabel } from './data.js';
 import { shell, contractLabel, routes, status, icon, button, input, invoicePayButton, invoiceVisibleStatus, invoiceActionsAllowed, invoiceAlreadyPaid, operationAlert, escapeHTML as e } from './components.js';
 import { login, home, billing, service, support, account } from './views.js';
 import { downloadDocument } from './documents.js';
 import { configureCentralChatIdentity, resetCentralChatIdentity, openCentralChat, closeCentralChat } from './central-chat.js?v=20261105-mi-chat-profile';
 import { WIFI_SSID_PREFIX, validateWifiSsid, validateWifiPassword } from './wifi-input.js';
 import { canReopenReturned } from './payment-view.js';
-import { paymentReturnAttempt, resolvePaymentFlow, validPaymentAttempt } from './payment-flow.js';
+import { paymentReturnAttempt, resolvePaymentFlow, validPaymentAttempt, readReturns, saveReturns, pendingReturn } from './payment-flow.js';
 import { renderPush, setPushEnabled } from './push.js';
 
 const app = document.querySelector('#app');
@@ -26,6 +26,10 @@ if (entryUrl.searchParams.has('notificacion')) {
 let resumeBilling = location.hash === '#/facturas';
 let authenticated = false;
 let paymentBusy = false;
+let openingCheckout = false;
+let dialogIntent = 0;
+let needsBootstrap = false;
+runtime.returnedIds = readReturns();
 let paymentRefresh = 0;
 let retryTimer;
 let returnListRetries = 0;
@@ -43,7 +47,14 @@ if (runtime.returnAttempt) {
 function applyServices(data) {
   if (typeof data.debit_enrollment === 'boolean') runtime.debitEnrollment = data.debit_enrollment;
   runtime.debitSandbox = data.debit_sandbox === true && data.mode === 'demo' && location.host === '127.0.0.1:4197';
-  if (typeof data.payments_enabled === 'boolean') runtime.paymentsEnabled = data.payments_enabled; if (typeof data.phantom_posting_enabled === 'boolean') runtime.phantomPostingEnabled = data.phantom_posting_enabled; if (typeof data.payment_history_enabled === 'boolean') runtime.paymentHistoryEnabled = data.payment_history_enabled; runtime.services = data.services || []; runtime.selectedServiceId = data.selectedServiceId || null; runtime.servicesUnavailable = data.servicesUnavailable === true; }
+  if (typeof data.payments_enabled === 'boolean') runtime.paymentsEnabled = data.payments_enabled;
+  if (typeof data.phantom_posting_enabled === 'boolean') runtime.phantomPostingEnabled = data.phantom_posting_enabled;
+  if (typeof data.payment_history_enabled === 'boolean') runtime.paymentHistoryEnabled = data.payment_history_enabled;
+  runtime.paymentHistoryUnavailable = data.payment_history_unavailable === true;
+  runtime.services = data.services || [];
+  runtime.selectedServiceId = data.selectedServiceId || null;
+  runtime.servicesUnavailable = data.servicesUnavailable === true;
+}
 let dataGeneration = 0;
 
 let speedTimer;
@@ -69,7 +80,13 @@ function toast(message) {
   toastElement.classList.add('visible');
   toastTimer = setTimeout(() => toastElement.classList.remove('visible'), 4500);
 }
+// Only the latest requested dialog on the same route may open.
+function beginDialogRequest() {
+  const intent = ++dialogIntent, generation = dataGeneration, hash = location.hash;
+  return () => intent === dialogIntent && generation === dataGeneration && authenticated && location.hash === hash;
+}
 function openDialog(title, content) {
+  ++dialogIntent;
   delete dialog.dataset.invoiceId;
   if (!dialog.open) lastTrigger = document.activeElement;
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">${title}</h2><button type="button" class="close-dialog" data-action="close" aria-label="Cerrar">${icon('x')}</button></div>${content}`;
@@ -81,6 +98,7 @@ function openDialog(title, content) {
 }
 dialog.addEventListener('close', () => {
   if (dialog.open) return;
+  ++dialogIntent;
   const invoiceId = dialog.dataset.invoiceId;
   delete dialog.dataset.invoiceId;
   dialog.innerHTML = '';
@@ -108,9 +126,12 @@ function render() {
   else if (route === 'login' || !views[route]) route = 'inicio';
   if (location.hash !== `#/${route}`) history.replaceState(null, '', `#/${route}`);
   const changed = activeRoute !== route;
+  if (changed) ++dialogIntent;
   activeRoute = route;
   if (changed && route === 'facturas' && runtime.paymentFocus?.fromReturn) schedulePaymentCheck();
-  const notice = runtime.warnings.length ? '<p class="demo-notice" role="status">Parte de la información no está disponible o requiere revisión. El saldo de cuenta y el estado de cada factura pueden diferir.</p>' : '';
+  const notice = runtime.warnings.length === 1 && runtime.warnings[0] === 'ACCOUNT_RECONCILIATION'
+    ? '<p class="demo-notice" role="status">Tu saldo es cero. Si ya pagaste, no vuelvas a pagar.</p>'
+    : runtime.warnings.length ? '<p class="demo-notice" role="status">Parte de la información no está disponible o requiere revisión. El saldo de cuenta y el estado de cada factura pueden diferir.</p>' : '';
   if (route === 'facturas' && runtime.returnAttempt && history.state?.paymentReturn !== runtime.returnAttempt) {
     history.replaceState({ ...history.state, paymentReturn: runtime.returnAttempt }, '');
   }
@@ -121,6 +142,7 @@ function render() {
     app.querySelectorAll('[data-action]').forEach(control => {
       if (unavailable.includes(control.dataset.action)) { control.disabled = true; control.title = 'Todavía no disponible en esta etapa'; }
       if (paymentBusy && ['pay', 'payment-resume', 'payment-check', 'billing-refresh', 'download-payment-receipt'].includes(control.dataset.action)) control.disabled = true;
+      if (openingCheckout && control.dataset.action === 'choose-service') control.disabled = true;
     });
   }
   document.title = `Mi USITTEL · ${routes.find(([id]) => id === route)?.[1] || 'Ingresar'}`;
@@ -253,6 +275,16 @@ async function submitWifi(form,data) {
   if(firstInvalid) {result.innerHTML=operationAlert('error','Revisá el campo señalado.');firstInvalid.focus();return;}
   if(data.get('confirmed')!=='on') {result.innerHTML=operationAlert('error','Confirmá que tendrás que volver a conectar tus dispositivos.');form.elements.confirmed.focus();return;}
   submit.disabled=true;const generation=Number(form.dataset.generation);
+  const fields = Array.from(form.elements);
+  for (const control of fields) control.disabled=true;
+  const finish = () => {
+    if (!form.isConnected) return;
+    form.replaceWith(result);
+    result.classList.add('dialog-actions');
+    result.insertAdjacentHTML('beforeend', button('Cerrar','close',{secondary:true}));
+    result.tabIndex = -1;
+    result.focus();
+  };
   result.innerHTML=operationAlert('info','Aplicando cambios…');
   try {
     const response=await request('wifi-change',{requestId:form.dataset.requestId,ssid:values.ssid,ssid5:values.ssid5||'',password:values['wifi-new-password'],confirmed:true});
@@ -270,6 +302,7 @@ async function submitWifi(form,data) {
     } else if (response.state !== 'APPLIED') {
       result.insertAdjacentHTML('beforeend', button('Consultar con Soporte','chat',{secondary:true,attrs:'data-chat-topic="technical-support"'}));
     }
+    finish();
   } catch(error) {
     if(generation!==dataGeneration||!form.isConnected)return;
     // Only a documented pre-write rejection can be shown as an error here.
@@ -280,10 +313,15 @@ async function submitWifi(form,data) {
       : rejectedBeforeWrite
         ? operationAlert('error','No pudimos realizar el cambio de Wi-Fi.',error.code==='WIFI_UNAVAILABLE'?'Este equipo todavía no está habilitado para el cambio desde Mi USITTEL. Contactanos para recibir ayuda.':error.message)
         : operationAlert('warning','No pudimos confirmar el resultado del cambio.','Antes de volver a intentarlo, verificá si tu red Wi-Fi ya cambió.');
-    // Only validation failures are known to precede a write.
-    if(error.code==='WIFI_INPUT')submit.disabled=false;
-    if(isSessionError(error))await handleError(error);
-    else if (!rejectedBeforeWrite) result.insertAdjacentHTML('beforeend', button('Consultar con Soporte','chat',{secondary:true,attrs:'data-chat-topic="technical-support"'}));
+    if (error.code==='WIFI_INPUT') {
+      for (const control of fields) control.disabled=false;
+    } else if (isSessionError(error)) {
+      await handleError(error);
+    } else {
+      if (error.code==='WIFI_EXPIRED') result.insertAdjacentHTML('beforeend', button('Volver a configurar','wifi-settings'));
+      else if (!rejectedBeforeWrite || error.code==='WIFI_UNAVAILABLE') result.insertAdjacentHTML('beforeend', button('Consultar con Soporte','chat',{secondary:true,attrs:'data-chat-topic="technical-support"'}));
+      finish();
+    }
   } finally {
     for(const key of ['wifi-new-password','wifi-repeat']) {data.delete(key);if(form.elements[key])form.elements[key].value='';}
   }
@@ -324,27 +362,38 @@ document.addEventListener('click', async event => {
     const generation=dataGeneration;runtime.connectionRefreshing=true;runtime.connectionError='';render();
     try { const result=await request('service-connection',{});if(generation===dataGeneration&&authenticated)runtime.connectionDetails=result; }
     catch(error) {if(generation===dataGeneration){runtime.connectionError='No pudimos actualizar el estado. El dato anterior puede estar desactualizado.';await handleError(error);}}
-    finally {if(generation===dataGeneration){runtime.connectionRefreshing=false;render();}}
+    finally {
+      if(generation===dataGeneration) {
+        runtime.connectionRefreshing=false;
+        if (dialog.open) repaintOnClose = true;
+        else if (['servicio', 'inicio'].includes(activeRoute)) render();
+      }
+    }
     return;
   }
   if(action==='wifi-settings') {
     if(runtime.mode!=='phantom')return toast('La configuración real requiere iniciar sesión en tu cuenta.');
-    target.disabled=true;const generation=dataGeneration;
+    target.disabled=true;const current=beginDialogRequest();
     try {
       const preparation=await request('wifi-prepare',{});
-      if(generation!==dataGeneration||!authenticated)return;
+      if(!current())return;
       openDialog('Configurar Wi-Fi',wifiForm(preparation.requestId,preparation.dualBand===true));
-    } catch(error) {if(generation===dataGeneration)await handleError(error);}
+    } catch(error) {
+      if (current()) {
+        if (dialog.open && !isSessionError(error)) dialog.close();
+        await handleError(error);
+      }
+    }
     finally {if(target.isConnected)target.disabled=false;}
     return;
   }
   if (action === 'choose-service') {
-    if (serviceBusy || runtime.services.length < 2) return;
+    if (serviceBusy || openingCheckout || runtime.services.length < 2) return;
     openDialog('Elegí un servicio', `<div class="service-options">${runtime.services.map(s => `<button type="button" class="service-option" data-action="select-service" data-id="${e(s.id)}" aria-pressed="${s.id === runtime.selectedServiceId}"><strong>${s.id === runtime.selectedServiceId ? '&#10003; ' : ''}${contractLabel(s)}</strong></button>`).join('')}</div>`);
     return;
   }
   if (action === 'select-service') {
-    if (serviceBusy) return;
+    if (serviceBusy || openingCheckout) return;
     // An unmatched SIRO return can belong to a different service. Keep looking
     // only in the service the customer explicitly chooses.
     history.replaceState({ ...history.state, paymentReturn: runtime.returnAttempt }, '');
@@ -352,8 +401,16 @@ document.addEventListener('click', async event => {
     returnListRetries = 0;
     resyncingService = false;
     serviceBusy = true; ++dataGeneration; clearData(); runtime.loading = true; runtime.error = ''; render();
-    try { applyServices(await request('select-service', { serviceId: target.dataset.id })); await loadOverview(); }
-    catch (error) { runtime.loading = false; runtime.error = error.message; await handleError(error); render(); }
+    const generation = dataGeneration;
+    try {
+      const selected = await request('select-service', { serviceId: target.dataset.id });
+      if (generation !== dataGeneration || !authenticated) return;
+      applyServices(selected);
+      await loadOverview();
+    } catch (error) {
+      if (generation !== dataGeneration) return;
+      runtime.loading = false; runtime.error = error.message; await handleError(error); render();
+    }
     finally { serviceBusy = false; }
     return;
   }
@@ -364,18 +421,7 @@ document.addEventListener('click', async event => {
     else await loadPaymentHistory();
     return;
   }
-  if (action === 'billing-refresh') {
-    if (runtime.mode !== 'phantom' || paymentBusy || runtime.billingRefreshing) return;
-    paymentBusy = true; runtime.billingRefreshing = true; paintBilling();
-    const generation = dataGeneration;
-    try {
-      await refreshPayments();
-      if (generation !== dataGeneration || !authenticated) return;
-      await refreshOverviewSnapshot(generation);
-    } catch (error) { if (generation === dataGeneration) await handleError(error); }
-    finally { paymentBusy = false; runtime.billingRefreshing = false; paintBilling(); }
-    return;
-  }
+  if (action === 'billing-refresh') return updateBilling();
   if (action === 'billing-tab') {
     if (!['invoices', 'movements'].includes(target.dataset.view)) return;
     runtime.billingView = target.dataset.view;
@@ -397,6 +443,8 @@ document.addEventListener('click', async event => {
       }
     }
     paymentBusy = true; target.disabled = true; const generation = dataGeneration;
+    openingCheckout = action !== 'payment-check';
+    if (openingCheckout) app.querySelectorAll('[data-action="choose-service"]').forEach(node => { node.disabled = true; });
     ++paymentRefresh;
     let leaving = false;
     target.textContent = action === 'pay' ? 'Preparando pago...' : 'Consultando...';
@@ -408,18 +456,23 @@ document.addEventListener('click', async event => {
         await refreshPayments({ targetAttemptId: target.dataset.attempt });
         return;
       }
+      const displayed = Number(target.dataset.cents);
       const result = action === 'pay'
-        ? await request('payment-create', { idt: target.dataset.id })
-        : await request('payment-resume', { attempt_id: target.dataset.attempt });
+        ? await request('payment-create', { idt: target.dataset.id }, displayed)
+        : await request('payment-resume', { attempt_id: target.dataset.attempt }, displayed);
       if (generation !== dataGeneration || !authenticated) return;
       const expectedInvoice = action === 'pay' ? target.dataset.id
         : runtime.paymentItems.find(a => a.attempt_id === target.dataset.attempt)?.idt;
-      if (!validPaymentAttempt(result) || result.idt !== expectedInvoice) throw new Error('No pudimos verificar el intento. Consultá Movimientos antes de volver a pagar.');
+      if (!validPaymentAttempt(result) || result.idt !== expectedInvoice || cents(result.amount) !== displayed) {
+        throw new Error('No pudimos verificar el intento. Consultá Movimientos antes de volver a pagar.');
+      }
       const { checkout_url, ...attempt } = result;
       runtime.paymentItems = [attempt, ...runtime.paymentItems.filter(item => item.attempt_id !== attempt.attempt_id)];
       runtime.paymentFocus = { attemptId: attempt.attempt_id, serviceId: String(runtime.selectedServiceId), fromReturn: true };
       if (checkout_url && attempt.can_resume === true && !invoiceAlreadyPaid(attempt) && ['PENDING', 'UNCONFIRMED'].includes(attempt.state)) {
         if (!/^https:\/\/siropagos\.bancoroela\.com\.ar\/Home\/Pago\/[a-f0-9]{64}$/.test(checkout_url)) throw new Error('No pudimos validar el portal de pagos.');
+        runtime.returnedIds.add(attempt.attempt_id);
+        saveReturns(runtime.returnedIds);
         window.location.assign(checkout_url);
         leaving = true;
         return;
@@ -442,6 +495,8 @@ document.addEventListener('click', async event => {
     finally {
       if (!leaving) {
         paymentBusy = false;
+        openingCheckout = false;
+        app.querySelectorAll('[data-action="choose-service"]').forEach(node => { node.disabled = false; });
         if (authenticated) paintBilling();
       }
     }
@@ -458,7 +513,7 @@ document.addEventListener('click', async event => {
     runtime.invoicesLoading = true; render();
     try { const page = await request(`invoices?offset=${offset}`); if (generation === dataGeneration && authenticated) appendInvoices(page); }
     catch(error) { if (generation === dataGeneration) await handleError(error); }
-    finally { if (generation === dataGeneration) { runtime.invoicesLoading = false; render(); } }
+    finally { if (generation === dataGeneration) { runtime.invoicesLoading = false; paintBilling(); } }
     return;
   }
   if (action === 'close') return dialog.close();
@@ -473,11 +528,14 @@ document.addEventListener('click', async event => {
   if (action === 'invoice') {
     if (!item) return;
     if (runtime.mode === 'demo') return invoiceDialog(item);
-    const generation = dataGeneration; const route = location.hash; target.disabled = true;
+    const current = beginDialogRequest(); target.disabled = true;
     try {
       const result = await request(`invoice?id=${encodeURIComponent(item.id)}`);
-      if (generation === dataGeneration && authenticated && location.hash === route) { Object.assign(item, result.item); invoiceDialog(item); }
-    } catch(error) { if (generation === dataGeneration) await handleError(error); }
+      if (current() && getInvoice(item.id) === item && result.item?.id === item.id) {
+        Object.assign(item, result.item);
+        invoiceDialog(item);
+      }
+    } catch(error) { if (current()) await handleError(error); }
     finally { target.disabled = false; }
     return;
   }
@@ -490,8 +548,9 @@ document.addEventListener('click', async event => {
       if (generation !== dataGeneration || !authenticated) return;
       const url = URL.createObjectURL(blob); const link = document.createElement('a');
       link.href = url; link.download = `comprobante-pago-${id}.pdf`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch(error) { if (generation === dataGeneration) await handleError(error); }
-    finally { target.disabled = false; }
+    } catch(error) {
+      if (generation === dataGeneration && !historyExpired(error)) await handleError(error);
+    } finally { target.disabled = false; }
     return;
   }
   if (action === 'movement-page') {
@@ -527,16 +586,27 @@ document.addEventListener('click', async event => {
   if (action === 'wifi') return openDialog('Configurar Wi-Fi', `<form id="wifi-form">${input('Nombre de la red', 'network', { value: customer.network, extra: 'maxlength="32"' })}${input('Nueva contraseña de Wi-Fi', 'wifi-password', { type: 'password', autocomplete: 'new-password', extra: 'minlength="8" maxlength="63"', hint: 'Usá entre 8 y 63 caracteres.' })}<p class="demo-notice">En el servicio real, tus dispositivos podrían desconectarse al cambiar estos datos. En esta prueba no se modifica ningún equipo.</p>${button('Guardar cambios de prueba', '', { type: 'submit' })}</form>`);
   if (action === 'logout') {
     resetCentralChatIdentity({ broadcast: true, suspend: true });
-    dataGeneration++;
+    const generation = ++dataGeneration;
     target.disabled = true;
     try {
       if (runtime.backend) await request('logout', {});
-      resetCentralChatIdentity({ broadcast: true, suspend: true });
-      setPushEnabled(false);
-      history.replaceState({ ...history.state, paymentReturn: null }, '');
-      runtime.returnAttempt = null; resumeBilling = false; authenticated = false; applyServices({ payments_enabled: false, phantom_posting_enabled: false, payment_history_enabled: false }); clearData(); runtime.paymentFocus = null; runtime.billingView = 'invoices'; runtime.error = ''; location.hash = '/login';
+      if (generation !== dataGeneration) return;
+      const historyLogin = target.dataset.historyLogin === 'true';
+      clearSession(historyLogin);
+      announceLogout();
       await boot();
-    } catch(error) { resetCentralChatIdentity(); toast(error.message); target.disabled = false; }
+    } catch(error) {
+      if (generation !== dataGeneration) return;
+      if (error.status === 401 || error.code === 'CSRF') {
+        clearSession();
+        await boot();
+        if (authenticated) toast('La sesión cambió. Volvé a cerrar sesión.');
+      } else {
+        resetCentralChatIdentity();
+        toast(error.message);
+        target.disabled = false;
+      }
+    }
     return;
   }
   if (action === 'ticket') return openDialog('Seguimiento del ticket', `<p class="eyebrow">${ticket.id} · Caso de ejemplo</p><h3>${ticket.title}</h3>${status(ticket.status)}<ol class="ticket-timeline"><li><time>15/09/2026 · 10:30</time><strong>Consulta recibida</strong><p>La conexión Wi-Fi se interrumpe por momentos.</p></li><li><time>16/09/2026 · 09:15</time><strong>En revisión</strong><p>El equipo de soporte está revisando tu consulta.</p></li></ol>${button('Consultar por este ticket', 'chat', { iconName: 'message-circle' })}`);
@@ -578,7 +648,15 @@ document.addEventListener('submit', async event => {
     const submit = form.querySelector('[type="submit"]'); submit.disabled = true;
     try {
       if (runtime.backend) {
+        const generation = dataGeneration;
+        if (needsBootstrap) {
+          const info = await request('bootstrap');
+          if (generation !== dataGeneration) return;
+          needsBootstrap = false;
+          if (info.authenticated) return boot();
+        }
         const session = await request('login', { username: data.get('username'), password: data.get('password') });
+        if (generation !== dataGeneration) return;
         applyServices(session);
         setPushEnabled(session.push_enabled, toast);
       }
@@ -602,6 +680,37 @@ document.addEventListener('submit', async event => {
     form.reset(); messages.scrollTop = messages.scrollHeight;
   }
 });
+function clearSession(historyLogin = false) {
+  ++dataGeneration; ++paymentRefresh;
+  clearTimeout(retryTimer);
+  clearTimeout(toastTimer);
+  toastElement.classList.remove('visible');
+  toastElement.textContent = '';
+  resetCentralChatIdentity({suspend:true});
+  setPushEnabled(false);
+  authenticated = false;
+  paymentBusy = openingCheckout = runtime.billingRefreshing = false;
+  runtime.returnedIds.clear();
+  saveReturns(runtime.returnedIds);
+  runtime.returnAttempt = runtime.paymentFocus = null;
+  resumeBilling = historyLogin;
+  runtime.billingView = historyLogin ? 'movements' : 'invoices';
+  applyServices({payments_enabled:false, phantom_posting_enabled:false, payment_history_enabled:false, debit_enrollment:false});
+  clearData();
+  runtime.loading = false; runtime.error = '';
+  history.replaceState(null, '', '#/login');
+  render();
+  needsBootstrap = true;
+}
+function announceLogout() {
+  // Same-origin notification without any customer or session data.
+  try { localStorage.setItem('mi-usittel.logout', String(Date.now())); } catch { /* storage disabled */ }
+}
+window.addEventListener('storage', event => {
+  if (event.key !== 'mi-usittel.logout') return;
+  clearSession();
+  resetCentralChatIdentity();
+});
 const isSessionError = error => error.status === 401 || ['SERVICE_CHANGED', 'CSRF'].includes(error.code);
 async function handleError(error) {
   const message=error.code==='WIFI_UNAVAILABLE'
@@ -612,7 +721,9 @@ async function handleError(error) {
   if (error.code === 'SERVICE_CHANGED' || error.code === 'CSRF') {
     ++dataGeneration;
     clearTimeout(retryTimer);
-    if (runtime.paymentFocus?.fromReturn) runtime.returnAttempt = runtime.paymentFocus.attemptId;
+    if (dialog.open) dialog.close();
+    // Known returns can be restored by matching the next private list. A
+    // different service should not be blocked by the previous one's payment.
     runtime.paymentFocus = null;
     clearData();
     if (resyncingService) {
@@ -633,6 +744,7 @@ async function handleError(error) {
     resetCentralChatIdentity({ broadcast: true });
     dataGeneration++;
     clearTimeout(retryTimer);
+    if (dialog.open) dialog.close();
     if (runtime.paymentFocus?.fromReturn) runtime.returnAttempt = runtime.paymentFocus.attemptId;
     runtime.paymentFocus = null;
     authenticated = false; setPushEnabled(false); applyServices({ payments_enabled: false, phantom_posting_enabled: false, payment_history_enabled: false }); clearData(); runtime.error = ''; location.hash = '/login';
@@ -641,10 +753,21 @@ async function handleError(error) {
     render(); toast(message);
   } else toast(message);
 }
-async function refreshOverviewSnapshot(generation) {
+async function updateBilling(keepPages = false) {
+  if (!authenticated || runtime.mode !== 'phantom' || paymentBusy || runtime.billingRefreshing || runtime.loading) return;
+  paymentBusy = true; runtime.billingRefreshing = true; paintBilling();
+  const generation = dataGeneration;
+  try {
+    await refreshPayments();
+    if (generation !== dataGeneration || !authenticated) return;
+    await refreshOverviewSnapshot(generation, keepPages);
+  } catch (error) { if (generation === dataGeneration) await handleError(error); }
+  finally { paymentBusy = false; runtime.billingRefreshing = false; paintBilling(); }
+}
+async function refreshOverviewSnapshot(generation, keepPages) {
   const overview = await request('overview');
   if (generation === dataGeneration && authenticated) {
-    applyOverview(overview);
+    applyOverview(overview, { keepPages });
     if (dialog.open && dialog.dataset.invoiceId && !getInvoice(dialog.dataset.invoiceId)) dialog.close();
     paintBilling();
   }
@@ -684,15 +807,23 @@ async function refreshPayments({ targetAttemptId = null, automatic = false } = {
       if (!runtime.loading) paintBilling();
     }
     try {
-      const list = automatic ? { items: runtime.paymentItems } : await request('payments');
+      // A single-attempt poll cannot repair a failed list. Fetch the whole
+      // list first when the previous snapshot was not trustworthy.
+      const list = automatic && wasReady ? { items: runtime.paymentItems } : await request('payments');
       if (!current()) return;
       if (!Array.isArray(list.items) || !list.items.every(validPaymentAttempt)) throw new Error('Listado de pagos incompleto.');
       runtime.paymentItems = list.items;
       const returnedId = runtime.returnAttempt;
       if (returnedId && serviceId && list.items.some(a => a.attempt_id === returnedId)) {
+        runtime.returnedIds.add(returnedId);
+        saveReturns(runtime.returnedIds);
         runtime.paymentFocus = { attemptId: returnedId, serviceId: String(serviceId), fromReturn: true };
         runtime.returnAttempt = null;
         returnListRetries = 0;
+      }
+      if (!runtime.returnAttempt && !runtime.paymentFocus?.fromReturn && serviceId) {
+        const pending = pendingReturn(list.items, runtime.returnedIds);
+        if (pending) runtime.paymentFocus = {attemptId:pending.attempt_id, serviceId:String(serviceId), fromReturn:true};
       }
       const focus = runtime.paymentFocus;
       if (focus?.fromReturn && !list.items.some(a => a.attempt_id === focus.attemptId)) {
@@ -707,6 +838,13 @@ async function refreshPayments({ targetAttemptId = null, automatic = false } = {
       const flow = await resolvePaymentFlow(list.items, { targetAttemptId: selectedAttemptId, request, isCurrent: current });
       if (!current()) return;
       runtime.paymentItems = flow.items;
+      for (const item of flow.items) {
+        if (invoiceAlreadyPaid(item) || ['REJECTED','CANCELLED'].includes(item.state)) runtime.returnedIds.delete(item.attempt_id);
+      }
+      saveReturns(runtime.returnedIds);
+      if (history.state?.paymentReturn && !runtime.returnAttempt && !runtime.returnedIds.has(history.state.paymentReturn)) {
+        history.replaceState({...history.state, paymentReturn:null}, '');
+      }
       runtime.paymentSync = 'ready';
       runtime.paymentError = '';
       resyncingService = false;
@@ -733,8 +871,16 @@ async function refreshPayments({ targetAttemptId = null, automatic = false } = {
   if (!automatic && runtime.billingView === 'movements') void loadPaymentHistory();
   paintBilling();
 }
+function historyExpired(error) {
+  if (error.code !== 'PAYMENT_PORTAL_EXPIRED') return false;
+  runtime.paymentHistoryState = 'expired';
+  runtime.paymentHistoryError = '';
+  runtime.paymentHistoryItems = [];
+  paintBilling();
+  return true;
+}
 async function loadPaymentHistory() {
-  if (!runtime.paymentHistoryEnabled || !authenticated || historyLoading === dataGeneration) return;
+  if (!runtime.paymentHistoryEnabled || runtime.paymentHistoryState === 'expired' || !authenticated || historyLoading === dataGeneration) return;
   const generation = dataGeneration;
   historyLoading = generation;
   runtime.paymentHistoryState = 'loading';
@@ -742,7 +888,7 @@ async function loadPaymentHistory() {
   paintBilling();
   try {
     const list = await request('payment-history');
-    if (generation !== dataGeneration || !authenticated) return;
+    if (generation !== dataGeneration || !authenticated || runtime.paymentHistoryState === 'expired') return;
     if (!Array.isArray(list.items) || !list.items.every(row => typeof row?.date === 'string' &&
         /^\d{4}-\d{2}-\d{2}$/.test(row.date) && /^\d{1,20}$/.test(row.id) && Number.isFinite(row.amount))) {
       throw new Error('Historial incompleto.');
@@ -750,7 +896,7 @@ async function loadPaymentHistory() {
     runtime.paymentHistoryItems = list.items;
     runtime.paymentHistoryState = 'ready';
   } catch (error) {
-    if (generation !== dataGeneration) return;
+    if (generation !== dataGeneration || historyExpired(error)) return;
     runtime.paymentHistoryState = 'error';
     runtime.paymentHistoryError = 'No pudimos actualizar los comprobantes.' +
       (runtime.paymentHistoryItems.length ? ' Mostramos los de la última consulta.' : '');
@@ -787,6 +933,7 @@ async function boot() {
       ? { mode: 'demo', backend: false, authenticated: false, payments_enabled: false, phantom_posting_enabled: false, payment_history_enabled: false }
       : await request('bootstrap');
     if (generation !== dataGeneration) return;
+    needsBootstrap = false;
     runtime.backend = session.backend !== false;
     runtime.debitLab = session.debit_lab === true;
     runtime.proofLab = session.proof_lab === true;
@@ -808,9 +955,19 @@ async function boot() {
   } finally { resetCentralChatIdentity(); }
 }
 window.addEventListener('hashchange', () => { if (runtime.mode) render(); });
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  const elapsed = hiddenAt && Date.now() - hiddenAt;
+  hiddenAt = 0;
+  if (elapsed < 15000 || dialog.open || runtime.invoicesLoading || runtime.error ||
+      !['inicio','facturas'].includes(activeRoute) || runtime.paymentSync === 'loading') return;
+  void updateBilling(true);
+});
 window.addEventListener('pageshow', event => {
   if (!event.persisted) return;
-  paymentBusy = false;
+  hiddenAt = 0;
+  paymentBusy = openingCheckout = runtime.billingRefreshing = false;
   ++paymentRefresh;
   if (runtime.paymentFocus?.fromReturn) runtime.returnAttempt = runtime.paymentFocus.attemptId;
   runtime.paymentFocus = null;

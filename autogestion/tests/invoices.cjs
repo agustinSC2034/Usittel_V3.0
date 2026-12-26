@@ -18,7 +18,14 @@ module.exports = async ({jar,scenario,check,login,assert,fs,path,dir,clearRate,c
     assert.equal(new Set(ids).size,25);assert.deepEqual(ids,[...ids].sort((a,b)=>b-a));assert.equal(third.nextOffset,null);
     assert.doesNotMatch(JSON.stringify([first,second,third]),/Hash_Descarga|do-not-expose|URL_PAGO|token|SIRO/);
   });
-  r=await user.call('invoice?id=987');check('detalle fresco de factura perteneciente a página 2',()=>{assert.equal(r.status,200);assert.equal(r.data.item.id,'987');assert.equal(r.data.item.outstanding,null);assert.equal(r.data.item.paidAt,null);});
+  await user.call('overview');
+  r=await user.call('invoice?id=987');check('otra pestaña conserva detalle fresco de página 2',()=>{assert.equal(r.status,200);assert.equal(r.data.item.id,'987');assert.equal(r.data.item.outstanding,null);assert.equal(r.data.item.paidAt,null);});
+  r=await user.call('invoice-document?id=987');check('otra pestaña conserva el PDF histórico autorizado',()=>{
+    assert.equal(r.status,200);assert.equal(r.headers.get('content-type'),'application/pdf');assert.match(r.text,/^%PDF-/);
+  });
+  scenario('history-short');await user.call('overview');
+  r=await user.call('invoice-document?id=987');check('si cambia la primera página se descartan las posiciones viejas',()=>assert.equal(r.status,404));
+  scenario('history-many');await user.call('overview');await user.call('invoices?offset=10');await user.call('invoices?offset=20');
   for(const [query,status] of [['invoice?id=99999',404],['invoice-document?id=99999',404],['invoice-document?id=123&hash=anything',400],['invoices?IDA=5',400],['invoices?offset=1',400],['invoices?offset=30',409]]) {
     r=await user.call(query);check(`solicitud fuera de contrato ${query}`,()=>assert.equal(r.status,status));
   }

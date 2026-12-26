@@ -76,6 +76,7 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
             'payments_enabled'=>siroServiceEnabled(siroConfig($c),$sessionIds,$selected),
             'phantom_posting_enabled'=>phantomPostingServiceEnabled(phantomPostingConfig($c),$sessionIds,$selected),
             'payment_history_enabled'=>paymentHistoryEnabledForSession(),
+            'payment_history_unavailable'=>paymentHistoryUnavailableForSession(),
             'debit_enrollment'=>debitPortalEnabled($c,$selected)]+serviceSession());
     }
     if($method==='POST') csrf();
@@ -123,6 +124,7 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
             $_SESSION['authorized_services']=$discovery['services'];$_SESSION['services_unavailable']=$discovery['servicesUnavailable'];
             $_SESSION['service_revision']=bin2hex(random_bytes(16));
             if(is_array($portalState)) $_SESSION['payment_portal']=['ida'=>$candidate,'state'=>$portalState];
+            elseif($paymentHistory!==null) $_SESSION['payment_history_unavailable']=true;
         }
         $sessionIds=array_map('intval',array_column($_SESSION['authorized_services']??[],'id'));$selected=$_SESSION['selected_ida']??null;
         jsonReply(['authenticated'=>true,'csrf'=>$_SESSION['csrf'],
@@ -130,10 +132,18 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
             'payments_enabled'=>siroServiceEnabled(siroConfig($c),$sessionIds,$selected),
             'phantom_posting_enabled'=>phantomPostingServiceEnabled(phantomPostingConfig($c),$sessionIds,$selected),
             'payment_history_enabled'=>paymentHistoryEnabledForSession(),
+            'payment_history_unavailable'=>paymentHistoryUnavailableForSession(),
             'debit_enrollment'=>debitPortalEnabled($c,$selected)]+serviceSession());
     }
     if(!isset($_SESSION['ida'])) throw new Failure('UNAUTHENTICATED',401);
     if($c['mode']!=='phantom') throw new Failure('DEMO_ONLY',409);
+    // Log only fixed technical categories, once per category per session.
+    $event=$_SERVER['HTTP_X_PORTAL_EVENT']??null;
+    if(in_array($event,['UI_ERROR','UI_ASYNC','UI_DOCUMENT','UI_CONNECTION','UI_TIMEOUT'],true)
+        && !isset($_SESSION['diagnostic_events'][$event])) {
+        $_SESSION['diagnostic_events'][$event]=true;
+        diagnostic(new Failure($event));
+    }
     if(str_starts_with($route,'push-')) pushEndpoint($c,$dir,$route);
     $context=serviceSession();
     $ids=array_map('intval',array_column($context['services'],'id'));
@@ -221,6 +231,7 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
         jsonReply(['payments_enabled'=>siroServiceEnabled(siroConfig($c),$ids,(int)$id),
             'phantom_posting_enabled'=>phantomPostingServiceEnabled(phantomPostingConfig($c),$ids,(int)$id),
             'payment_history_enabled'=>paymentHistoryEnabledForSession(),
+            'payment_history_unavailable'=>paymentHistoryUnavailableForSession(),
             'debit_enrollment'=>debitPortalEnabled($c,(int)$id)]+serviceSession());
     }
     if(in_array($route,['payment-history','payment-receipt'],true)) {
@@ -243,6 +254,12 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
         $payableInvoice=static function(string $idt) use($ph,$ida): array {
             $row=authorizedInvoice($ph,$ida,$idt);
             if(($row['Estado']??null)==='IMPAGA') {
+                // A precondition only. The amount sent to SIRO always comes from Phantom.
+                $displayed=$_SERVER['HTTP_X_DISPLAYED_CENTS']??'';
+                if($displayed==='') throw new Failure('PAYMENT_REFRESH_REQUIRED',409);
+                if(!is_string($displayed) || $displayed!==(string)paymentCents($row['Total']??null)) {
+                    throw new Failure('PAYMENT_INVOICE_CHANGED',409);
+                }
                 $debt=$ph->balance($ida)['debt'];
                 if($debt<=0 || paymentCents($debt)<paymentCents($row['Total']??null)) {
                     throw new Failure('PAYMENT_BALANCE',409);
@@ -277,8 +294,7 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
     // fail independently so an invoice outage cannot become a zero-debt account.
     $profileDetails=$ph->profileWithServiceEntries($ida);$profile=$profileDetails['profile'];$productEntries=$profileDetails['entries'];$warnings=[];
     try {$balance=$ph->balance($ida);} catch(Failure $e) {$balance=['balance'=>null,'debt'=>null,'credit'=>null];$warnings[]='BALANCE_UNAVAILABLE';diagnostic($e);}
-    unset($_SESSION['invoice_history']);
-    try {$invoices=invoiceDocumentAvailability(rememberInvoicePage($ph->invoices($ida)),$documents);} catch(Failure $e) {$invoices=['items'=>[],'offset'=>0,'nextOffset'=>null,'endReached'=>false];$warnings[]='INVOICES_UNAVAILABLE';diagnostic($e);}
+    try {$invoices=invoiceDocumentAvailability(rememberInvoicePage($ph->invoices($ida),true),$documents);} catch(Failure $e) {unset($_SESSION['invoice_history']);$invoices=['items'=>[],'offset'=>0,'nextOffset'=>null,'endReached'=>false];$warnings[]='INVOICES_UNAVAILABLE';diagnostic($e);}
     if($balance['balance']===null && !in_array('BALANCE_UNAVAILABLE',$warnings,true)) $warnings[]='BALANCE_UNAVAILABLE';
     if($balance['debt']!==null && $balance['debt']==0 && array_filter($invoices['items'],fn($i)=>$i['status']==='Pendiente')) {
         $warnings[]='ACCOUNT_RECONCILIATION'; diagnostic(new Failure('ACCOUNT_RECONCILIATION'));
@@ -326,7 +342,8 @@ function fail(\Throwable $e): never {
         'SPEEDTEST_UNAVAILABLE','SPEEDTEST_CONFIGURATION'=>'La prueba de velocidad todavía no está disponible. Volvé a intentar más adelante.',
         'BAD_REQUEST','FORBIDDEN'=>'La consulta no está permitida.',
         'PAYMENT_NOT_UNPAID'=>'Esta factura no está pendiente de pago.',
-        'PAYMENT_INVOICE_CHANGED'=>'La factura cambió. Revisá los datos actualizados antes de continuar.',
+        'PAYMENT_INVOICE_CHANGED'=>'La factura cambió. No se inició un nuevo pago.',
+        'PAYMENT_REFRESH_REQUIRED'=>'Actualizá la página para pagar.',
         'PAYMENT_BALANCE'=>'El saldo es menor que el importe de la factura. Revisá Movimientos y consultá a Soporte antes de pagar.',
         'PAYMENT_RATE_LIMIT'=>'Alcanzaste el límite de intentos. Revisá Movimientos y esperá 15 minutos.',
         'SIRO_DISABLED','SIRO_CONFIGURATION'=>'El portal de pagos no está disponible. Contactá a Soporte.',

@@ -8,6 +8,25 @@ export function validPaymentAttempt(attempt) {
     Number.isFinite(attempt.amount) && attempt.amount > 0 &&
     ['CREATING', 'PENDING', 'UNCONFIRMED', 'CONFIRMED', 'REJECTED', 'CANCELLED'].includes(attempt.state);
 }
+// Remember only opaque references in this tab. Match them against the private
+// list of the selected service before showing a warning or checking an attempt.
+const returnKey = 'mi-usittel.pending-returns';
+export function readReturns() {
+  try {
+    const ids = JSON.parse(sessionStorage.getItem(returnKey));
+    if (Array.isArray(ids)) return new Set(ids.filter(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)));
+  } catch { /* Storage may be blocked. Keep the in-memory state. */ }
+  return new Set();
+}
+export function saveReturns(ids) {
+  try {
+    if (ids.size) sessionStorage.setItem(returnKey, JSON.stringify([...ids]));
+    else sessionStorage.removeItem(returnKey);
+  } catch { /* Optional navigation hints only. */ }
+}
+export function pendingReturn(items, ids) {
+  return items.find(a => ids.has(a.attempt_id) && !['CONFIRMED','CANCELLED','REJECTED'].includes(a.state));
+}
 // Retained for older callers: direct posting is never recoverable in this portal.
 export function canRecoverPosting() { return false; }
 export async function resolvePaymentFlow(items, { reconcile = true, targetAttemptId = null, request, onUpdate = () => {}, isCurrent = () => true }) {

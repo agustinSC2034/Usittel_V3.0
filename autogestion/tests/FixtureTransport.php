@@ -185,11 +185,19 @@ final class FixtureCrm implements PhantomCrmGateway {
 
 final class FixtureDocuments implements InvoiceDocumentSource {
     public function __construct(private string $dir) {}
-    public function available(): bool {return str_starts_with(trim(file_get_contents($this->dir.'/scenario')),'document-') || str_starts_with(trim(file_get_contents($this->dir.'/scenario')),'services-');}
-    public function fetch(int $ida,string $idt,string $hash): array {
-        if((!str_starts_with(trim(file_get_contents($this->dir.'/scenario')),'services-') && ($ida!==1 || $idt!=='123')) || (str_starts_with(trim(file_get_contents($this->dir.'/scenario')),'services-') && $idt!==(string)($ida*100)) || $hash!=='do-not-expose') throw new \RuntimeException('fixture document ownership');
-        file_put_contents($this->dir.'/document-calls','call\n',FILE_APPEND);
+    public function available(): bool {
         $scenario=trim(file_get_contents($this->dir.'/scenario'));
+        return in_array($scenario,['pagination','history-many'],true) || str_starts_with($scenario,'document-') || str_starts_with($scenario,'services-');
+    }
+    public function fetch(int $ida,string $idt,string $hash): array {
+        $scenario=trim(file_get_contents($this->dir.'/scenario'));
+        $authorized=match(true) {
+            in_array($scenario,['pagination','history-many'],true)=>$ida===1 && in_array($idt,['987','990'],true),
+            str_starts_with($scenario,'services-')=>$idt===(string)($ida*100),
+            default=>$ida===1 && $idt==='123',
+        };
+        if(!$authorized || $hash!=='do-not-expose') throw new \RuntimeException('fixture document ownership');
+        file_put_contents($this->dir.'/document-calls','call\n',FILE_APPEND);
         if($scenario==='document-error') throw new Failure('PHANTOM_HTTP');
         if($scenario==='document-unsafe-error') throw new \RuntimeException('private hash do-not-expose');
         return ['contentType'=>$scenario==='document-mime'?'text/html':'application/pdf',

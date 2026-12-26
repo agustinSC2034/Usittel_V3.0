@@ -24,6 +24,11 @@ function paymentHistoryEnabledForSession(): bool {
         && ($_SESSION['payment_portal']['ida']??null)===$_SESSION['selected_ida'];
 }
 
+function paymentHistoryUnavailableForSession(): bool {
+    return !empty($_SESSION['payment_history_unavailable']) && isset($_SESSION['authenticated_ida'])
+        && $_SESSION['authenticated_ida']===($_SESSION['selected_ida']??null);
+}
+
 function publicPaymentHistory(array $rows): array {
     $public=[];
     foreach($rows as $row) {
@@ -98,7 +103,13 @@ final class PhantomPaymentHistory implements PaymentHistorySource {
     }
     public function history(array $state): array {
         $cookies=$this->cookies($state);$result=$this->request(PAYMENT_PORTAL_HISTORY,'GET',null,$cookies,2097152,'text/html');
-        if($result['http']!==200 || preg_match('/name=["\']txt_pass["\']/i',$result['bytes'])) throw new Failure('PAYMENT_PORTAL_EXPIRED',409);
+        $loginRedirect=in_array($result['http'],[301,302,303,307,308],true)
+            && basename((string)parse_url($result['location'],PHP_URL_PATH))==='login.php';
+        if($result['http']===401 || $loginRedirect ||
+            ($result['http']===200 && preg_match('/name=["\']txt_pass["\']/i',$result['bytes']))) {
+            throw new Failure('PAYMENT_PORTAL_EXPIRED',409);
+        }
+        if($result['http']!==200) throw new Failure('PAYMENT_HISTORY_HTTP',503,$result['http']);
         return ['state'=>['cookies'=>$result['cookies'],'authenticated_at'=>$state['authenticated_at']??time()],'rows'=>paymentHistoryRows($result['bytes'])];
     }
     public function receipt(array $state,string $capability): array {

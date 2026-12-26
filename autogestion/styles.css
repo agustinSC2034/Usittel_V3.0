@@ -445,7 +445,7 @@
   dialog { padding:21px; }
   .dialog-heading h2 { font-size:20px; }
   .dialog-details > div { font-size:13px; }
-  #toast { bottom:calc(90px + env(safe-area-inset-bottom)); }
+  #toast { bottom:calc(156px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }
 @keyframes page-in { from { opacity:.6; transform:translateY(3px); } to { opacity:1; transform:translateY(0); } }

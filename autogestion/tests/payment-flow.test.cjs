@@ -25,14 +25,14 @@ const assert=require('node:assert/strict');
  // Legacy direct posting is not evidence that the current invoice is still settled.
  runtime.paymentItems=[attempt('CONFIRMED',{phantom_payment_posted:true,phantom_posting_state:'POSTED'})];
  assert.equal(invoiceVisibleStatus({id:'123',status:'Pendiente'}).label,'Pago confirmado');assert.match(paymentStatusBanner(),/Pago confirmado/);count++;
- const invoice={id:'123',status:'Pendiente'};
+ const invoice={id:'123',status:'Pendiente',amount:121};
  runtime.paymentItems=[attempt('PENDING',{can_resume:true})];
  runtime.paymentFocus={attemptId:id,serviceId:'1',fromReturn:true,checking:true};
  assert.match(paymentStatusBanner(),/Verificando tu pago/);
  assert.match(paymentStatusBanner(),/<details[^>]*><summary>¿Saliste de SIRO sin pagar\?/);
  assert.match(invoicePayButton(invoice),/disabled/);
  assert.equal(invoiceVisibleStatus(invoice).label,'En verificación');
- assert.match(invoicePayButton({id:'456',status:'Pendiente'}),/>Pagar</);
+ assert.match(invoicePayButton({id:'456',status:'Pendiente',amount:99}),/>Pagar</);
  runtime.paymentFocus.checking=false;
  for(const state of ['PENDING','UNCONFIRMED']) {
    runtime.paymentItems=[attempt(state,{can_resume:true})];

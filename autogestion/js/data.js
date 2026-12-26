@@ -2,6 +2,8 @@
 export const runtime = { mode: null, services: [], selectedServiceId: null, servicesUnavailable: false, paymentsEnabled: false, phantomPostingEnabled: false, paymentHistoryEnabled: false, paymentItems: [], paymentFocus: null, returnAttempt: null, paymentSync: 'idle', paymentError: '', paymentHistoryItems: [], paymentHistoryState: 'idle', paymentHistoryError: '', movementPage: 0, billingView: 'invoices', billingRefreshing: false, backend: true, loading: false, error: '', warnings: [], nextOffset: null, endReached: false, invoicesLoading: false, servicePresentation: null, commercialOffers: [] };
 const emptyCustomer = () => ({ name: null, email: null, phone: null, address: null, city: null, plan: null, products: null, serviceStatus: null, connectionState: null, equipmentState: null, network: null, speed: null });
 runtime.connectionRefreshing=false;runtime.connectionDetails=null;runtime.connectionError='';
+runtime.returnedIds = new Set();
+runtime.paymentHistoryUnavailable = false;
 runtime.serviceOptions=[];runtime.serviceRequests=[];
 runtime.requestRefreshing = null; runtime.requestError = '';
 export let customer = emptyCustomer();
@@ -11,7 +13,12 @@ export let debt = null;
 export let credit = null;
 export let nextDue = null;
 export const display = value => value === null || value === undefined || value === '' ? 'No disponible' : String(value);
-export const money = value => typeof value === 'number' && Number.isFinite(value) ? '$' + new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(value) : 'No disponible';
+const currency = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const money = value => Number.isFinite(value) ? '$' + currency.format(value) : 'No disponible';
+export function cents(value) {
+  const n = Number.isFinite(value) ? Math.round(value * 100) : NaN;
+  return Number.isSafeInteger(n) && n / 100 === value ? n : null;
+}
 export function clearData() {
   runtime.serviceRequestsUnavailable = false;
   runtime.requestRefreshing = null; runtime.requestError = '';
@@ -47,16 +54,23 @@ export async function initialize(mode) {
     runtime.servicePresentation = demo.servicePresentation; runtime.commercialOffers = demo.commercialOffers;
   }
 }
-export function applyOverview(data) {
+export function applyOverview(data, { keepPages = false } = {}) {
+  // Background refreshes should not scroll a reader back to the first page.
+  // Retain the tail only when the server kept the same first-page positions.
+  const fresh = data.invoices.items;
+  const keep = keepPages && fresh.length && fresh.length < invoices.length &&
+    data.invoices.nextOffset === fresh.length && fresh.every((row, i) => row.id === invoices[i]?.id);
   runtime.serviceOptions = data.serviceOptions || [];
   runtime.serviceRequests = Array.isArray(data.serviceRequests) ? data.serviceRequests.filter(r => r && typeof r.id === 'string') : [];
   runtime.serviceRequestsUnavailable = data.serviceRequestsUnavailable === true ||
     (data.serviceRequests != null && (!Array.isArray(data.serviceRequests) || data.serviceRequests.length !== runtime.serviceRequests.length));
   runtime.servicePresentation = data.servicePresentation && typeof data.servicePresentation === 'object' ? data.servicePresentation : null;
   runtime.commercialOffers = Array.isArray(data.commercialOffers) ? data.commercialOffers : [];
-  customer = { ...emptyCustomer(), ...data.customer }; invoices = data.invoices.items;
+  customer = { ...emptyCustomer(), ...data.customer };
+  invoices = keep ? [...fresh, ...invoices.slice(fresh.length)] : fresh;
   debt = data.account.debt; credit = data.account.credit; nextDue = data.nextDue;
-  runtime.warnings = data.warnings; runtime.nextOffset = data.invoices.nextOffset; runtime.endReached = data.invoices.endReached === true;
+  runtime.warnings = data.warnings;
+  if (!keep) { runtime.nextOffset = data.invoices.nextOffset; runtime.endReached = data.invoices.endReached === true; }
 }
 export function appendInvoices(data) {
   const ids = new Set(invoices.map(i=>i.id));

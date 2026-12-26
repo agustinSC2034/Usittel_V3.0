@@ -1,13 +1,13 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { runtime, clearData, applyOverview, localDateTime } from '../js/data.js';
+import { runtime, clearData, applyOverview, localDateTime, money, cents } from '../js/data.js';
 import { invoiceActionsAllowed, invoicePayButton, invoiceVisibleStatus } from '../js/components.js';
 import { paymentPanel, paymentStatusBanner, canReopenReturned } from '../js/payment-view.js';
 import { home, billing } from '../js/views.js';
 import { invoicePdf, paymentReceiptPdf } from '../js/api.js';
 import { requestTracking } from '../js/service-view.js';
 import { debitBanner } from '../js/debit.js';
-import { resolvePaymentFlow, validPaymentAttempt } from '../js/payment-flow.js';
+import { resolvePaymentFlow, validPaymentAttempt, readReturns, saveReturns, pendingReturn } from '../js/payment-flow.js';
 
 const invoice = { id: '123', status: 'Pendiente', amount: 2200 };
 const attempt = { attempt_id: 'a'.repeat(32), idt: '123', amount: 2200, state: 'CONFIRMED',
@@ -20,7 +20,7 @@ function setupInvoices(items = [invoice]) {
 beforeEach(() => {
   clearData();
   Object.assign(runtime, { mode:'phantom', paymentsEnabled:true, paymentHistoryEnabled:true,
-    selectedServiceId:'1', services:[{id:'1'}, {id:'5'}], billingView:'invoices',
+    selectedServiceId:'1', services:[{id:'1'}, {id:'5'}], billingView:'invoices', paymentHistoryUnavailable:false,
     paymentFocus:null, returnAttempt:null, paymentSync:'ready', billingRefreshing:false });
   setupInvoices();
 });
@@ -180,4 +180,106 @@ test('el acceso a débito admite consultar una adhesión existente', () => {
   assert.match(debitBanner(), /<b>Ver</);
   assert.doesNotMatch(debitBanner(), /Adherirme/);
   runtime.debitEnrollment = false;
+});
+
+test('pago directo en un toque con importe en centavos como condición, jamás como precio', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ok:true}));
+  const {request} = await import('../js/api.js');
+  for (const [value, expected] of [[9100.5,910050], [0.29,29], [12500.75,1250075]]) {
+    assert.equal(cents(value),expected);
+  }
+  assert.equal(money(9100.5),'$9.100,50');
+  assert.equal(money(0),'$0,00');
+  assert.equal(cents(null),null);
+  assert.equal(cents(10.001),null);
+  assert.match(invoicePayButton(invoice),/data-action="pay"[^>]*data-cents="220000"/);
+  assert.doesNotMatch(invoicePayButton(invoice),/confirm/i);
+  for (const [route, body] of [['payment-create',{idt:'123'}],['payment-resume',{attempt_id:attempt.attempt_id}]]) {
+    await assert.rejects(request(route,body),{code:'PAYMENT_INVOICE_CHANGED'});
+    await request(route,body,220000);
+    const init = fetch.mock.calls.at(-1).arguments[1];
+    assert.equal(init.headers['X-Displayed-Cents'],'220000');
+    assert.deepEqual(JSON.parse(init.body),body);
+  }
+  assert.equal(fetch.mock.callCount(),2);
+});
+
+test('saldo cero o insuficiente no ofrece crear, retomar ni recuperar el enlace', () => {
+  for (const debt of [0, 2199.99]) {
+    applyOverview({customer:{},invoices:{items:[invoice],endReached:true,nextOffset:null},account:{debt,credit:0},warnings:[]});
+    runtime.paymentItems = [];
+    assert.doesNotMatch(billing(),checkout);
+    const pending = {...attempt,state:'PENDING',can_resume:true};
+    runtime.paymentItems = [pending];
+    assert.doesNotMatch(billing(),checkout);
+    runtime.paymentFocus = {serviceId:'1',attemptId:attempt.attempt_id,fromReturn:true};
+    assert.equal(canReopenReturned(pending),false);
+    assert.doesNotMatch(billing(),checkout);
+    runtime.paymentFocus = null;
+  }
+});
+
+test('un regreso se restaura solo después de encontrar el intento en este servicio', t => {
+  const storage = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
+    setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k),removeItem:k=>storage.delete(k)
+  }});
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis,'sessionStorage',previous);
+    else delete globalThis.sessionStorage;
+    runtime.returnedIds.clear();
+  });
+  const pending = {...attempt,state:'PENDING',can_resume:true};
+  saveReturns(new Set([pending.attempt_id,'invalid']));
+  runtime.returnedIds = readReturns();
+  assert.deepEqual([...runtime.returnedIds],[pending.attempt_id]);
+  assert.equal(pendingReturn([attempt],runtime.returnedIds),undefined);
+  assert.equal(pendingReturn([{...pending,attempt_id:'c'.repeat(32)}],runtime.returnedIds),undefined);
+  assert.equal(pendingReturn([pending],runtime.returnedIds),pending);
+  runtime.paymentItems=[pending];
+  assert.doesNotMatch(invoicePayButton(invoice),checkout);
+  assert.equal(invoiceVisibleStatus(invoice).label,'En verificación');
+  saveReturns(new Set());
+  assert.equal(storage.size,0);
+});
+
+test('historial no disponible o vencido permite reingresar sin repetir el mismo error', () => {
+  for (const state of ['expired','unavailable']) {
+    runtime.paymentHistoryEnabled = state === 'expired';
+    runtime.paymentHistoryUnavailable = !runtime.paymentHistoryEnabled;
+    runtime.paymentHistoryState = state;
+    assert.match(paymentPanel(),/Volver a ingresar/);
+    assert.doesNotMatch(paymentPanel(),/movements-retry|Todavía no hay movimientos/);
+  }
+  runtime.paymentHistoryUnavailable=false;
+  assert.doesNotMatch(paymentPanel(),/Volver a ingresar|Todavía no hay movimientos/);
+});
+
+test('factura pagada o acreditación incierta no se anuncia en proceso', () => {
+  runtime.paymentItems = [{...attempt,accreditation_state:'UNKNOWN'}];
+  assert.doesNotMatch(paymentPanel(),/Acreditación en proceso/);
+  setupInvoices([{...invoice,status:'Pagada'}]);
+  for(const a of [attempt,{...attempt,accreditation_state:'UNKNOWN'}]){
+    runtime.paymentItems=[a];
+    assert.match(paymentPanel(),/Factura saldada/);
+    assert.doesNotMatch(paymentPanel()+billing(),/Acreditación en proceso|puede tardar en reflejar/);
+  }
+});
+
+test('credenciales erróneas y diagnóstico técnico sin contenido de la consulta',async t=>{
+  const {request} = await import('../js/api.js');
+  const fetch = t.mock.method(globalThis,'fetch',async()=>Response.json({}));
+  fetch.mock.mockImplementationOnce(()=>Response.json({error:{code:'INVALID_CREDENTIALS'}},{status:401}));
+  await assert.rejects(request('login',{}),{message:'Usuario o contraseña incorrectos.'});
+  fetch.mock.mockImplementationOnce(()=>Response.json({serviceRevision:'rev'}));
+  await request('bootstrap');
+  fetch.mock.mockImplementationOnce(()=>{throw new Error('mensaje privado');});
+  await assert.rejects(request('invoice?id=123'));
+  await request('payments');
+  const [url,init]=fetch.mock.calls.at(-1).arguments;
+  assert.equal(init.headers['X-Portal-Event'],'UI_CONNECTION');
+  assert.doesNotMatch(JSON.stringify([url,init]),/privado|123|invoice/);
+  await request('overview');
+  assert.equal(fetch.mock.calls.at(-1).arguments[1].headers['X-Portal-Event'],undefined);
 });

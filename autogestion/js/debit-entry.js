@@ -14,7 +14,6 @@ const reasons = {
   DEBIT_UNKNOWN: 'No pudimos confirmar el tipo de tarjeta.',
   DEBIT_BRAND: 'Elegí una Visa o Mastercard de crédito emitida por un banco.',
   DEBIT_CBU: 'Revisá los números del CBU.',
-  DEBIT_EXPIRED: 'Pasaron más de cinco minutos o cambió el servicio. Volvé a consultar antes de continuar.',
 };
 let lab = false, sample = '', nonce = '', offline = false, busy = false;
 let number = '', preview = null, startPreview = false;
@@ -65,6 +64,25 @@ function result({ state, type, last, date, cancelNonce }) {
   panel.querySelector('#refresh').onclick = load;
 }
 
+function staleValidation(error) {
+  const expired = error.code === 'DEBIT_EXPIRED';
+  const changed = error.code === 'SERVICE_CHANGED';
+  if (!expired && !changed && error.status !== 401 && error.code !== 'CSRF') return false;
+  number = ''; nonce = '';
+  if (expired) {
+    show(operationAlert('info', 'Venció la consulta', 'Volvé a consultar tu adhesión para continuar.') +
+      button('Volver a consultar', 'refresh'));
+    panel.querySelector('#refresh').onclick = load;
+  } else {
+    service.textContent = '';
+    document.querySelector('#billing-background')?.replaceChildren();
+    show(operationAlert('info', changed ? 'Cambió el servicio seleccionado' : 'Tu sesión cambió',
+      'Consultá el servicio actual desde Facturas.'));
+    back.className = 'button';
+    back.onclick = event => { event.preventDefault(); location.replace(back.href); };
+  }
+  return true;
+}
 function confirm(type, last) {
   const kind = type === 'DD' ? 'account' : 'card';
   const submit = lab ? (offline ? 'Confirmar simulación' : 'Confirmar alta de prueba') : 'Confirmar adhesión';
@@ -93,6 +111,7 @@ function confirm(type, last) {
       delete data.number;
       result(await response);
     } catch (error) {
+      if (staleValidation(error)) return;
       if (error.status && error.status < 500) {
         show(operationAlert('warning', 'No pudimos completar la solicitud',
           reasons[error.code] || 'Volvé a entrar desde Facturas y verificá tu servicio.'));
@@ -146,6 +165,7 @@ function choose(method) {
       number = digits;
       confirm(type, digits.slice(-4));
     } catch (err) {
+      if (staleValidation(err)) return;
       feedback.textContent = reasons[err.code] || 'No pudimos verificar la tarjeta.';
       input.readOnly = !!preview; next.disabled = false; input.focus();
     } finally { lock(false); }
@@ -172,9 +192,7 @@ async function load() {
       else show('<p>La adhesión todavía no está disponible para este servicio.</p>');
     }
   } catch (err) {
-    if (err.status === 401 || err.code === 'SERVICE_CHANGED') {
-      show(operationAlert('info', 'Tu sesión cambió', 'Volvé a ingresar desde Facturas.'));
-    } else result({});
+    if (!staleValidation(err)) result({});
   } finally { lock(false); }
 }
 
@@ -253,6 +271,14 @@ async function boot() {
     show(operationAlert('info', 'Elegí tu servicio', 'Ingresá desde Facturas para consultar el débito automático.'));
   }
 }
+window.addEventListener('storage', event => {
+  if (event.key !== 'mi-usittel.logout') return;
+  number = ''; nonce = '';
+  panel.replaceChildren();
+  service.textContent = '';
+  document.querySelector('#billing-background')?.replaceChildren();
+  location.replace('./#/login');
+});
 window.addEventListener('pagehide', () => { number = ''; nonce = ''; panel.replaceChildren(); });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 boot();

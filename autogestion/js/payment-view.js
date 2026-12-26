@@ -1,5 +1,5 @@
-import { invoices, runtime, money, shortReference, localDateTime } from './data.js';
-import { escapeHTML as e, button, icon, operationAlert, canResumePayment, invoiceAlreadyPaid, paymentReady } from './components.js';
+import { cents, invoices, runtime, money, shortReference, localDateTime } from './data.js';
+import { escapeHTML as e, button, icon, operationAlert, canResumePayment, invoiceAlreadyPaid, paymentReady, attemptPayable } from './components.js';
 
 const MOVEMENTS_PER_PAGE = 10;
 
@@ -17,7 +17,7 @@ export function canReopenReturned(attempt) {
   return paymentReady() && focus?.fromReturn && focus.serviceId === String(runtime.selectedServiceId) &&
     focus.attemptId === attempt?.attempt_id && attempt?.can_resume === true &&
     ['PENDING', 'UNCONFIRMED'].includes(attempt.state) &&
-    !invoiceAlreadyPaid(attempt);
+    !invoiceAlreadyPaid(attempt) && attemptPayable(attempt);
 }
 
 export function paymentStatusBanner() {
@@ -50,21 +50,24 @@ export function paymentStatusBanner() {
     const unfinished = canReopenReturned(attempt)
       ? `<details class="payment-recovery"><summary>¿Saliste de SIRO sin pagar?</summary>
           <p>Continuá solo si no enviaste el pago. Si tenés dudas, consultá tus movimientos.</p>
-          ${button('Volver a SIRO', 'payment-resume', { secondary: true, attrs: `data-attempt="${e(attempt.attempt_id)}" data-recovery="true"` })}
+          ${button('Volver a SIRO', 'payment-resume', { secondary: true, attrs: `data-attempt="${e(attempt.attempt_id)}" data-recovery="true" data-cents="${cents(attempt.amount)}"` })}
         </details>` : '';
     return `<div role="status">${operationAlert('info', title, detail)}</div>${unfinished}`;
   }
   if (canResumePayment(attempt)) return operationAlert('info', 'Podés retomar tu pago', `${pendingAccreditationNotice} Si no completaste el pago, podés continuar desde la factura.`);
   if (attempt.state !== 'CONFIRMED') return operationAlert('warning', 'Estamos verificando tu pago', 'Por favor, aguardá unos minutos mientras actualizamos el estado de tu cuenta. No vuelvas a pagar esta factura por ahora.');
   if (attempt.accreditation_state === 'SETTLED') return operationAlert('success', 'Factura saldada', 'Tu factura ya figura pagada en el estado de cuenta.');
+  if (attempt.accreditation_state !== 'WAITING') return operationAlert('success', 'Pago confirmado', 'No necesitás volver a pagar.');
   return `<div role="status">${operationAlert('success', 'Pago confirmado', `Recibimos tu pago de ${money(attempt.amount)}. Puede tardar entre 1 y 2 días hábiles en reflejarse en tu estado de cuenta. No necesitás volver a pagar.`)}</div>`;
 }
 
 export function paymentPanel() {
-  if (!runtime.paymentsEnabled && !runtime.paymentHistoryEnabled) return '';
+  if (!runtime.paymentsEnabled && !runtime.paymentHistoryEnabled && !runtime.paymentHistoryUnavailable) return '';
   const labels = { CREATING: 'Preparando pago...', PENDING: 'Pago pendiente', CONFIRMED: 'Pago confirmado', CANCELLED: 'El intento anterior fue cancelado', REJECTED: 'Pago rechazado', UNCONFIRMED: 'Estamos verificando tu pago' };
   const canCheck = state => !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(state);
-  const postingCopy = a => a.accreditation_state === 'SETTLED' ? 'Tu factura ya figura pagada en el estado de cuenta.' : 'Acreditación en proceso. Puede tardar entre 1 y 2 días hábiles en reflejarse en tu estado de cuenta. No vuelvas a pagar.';
+  const postingCopy = (a, settled) => settled ? 'Tu factura ya figura pagada en el estado de cuenta.'
+    : a.accreditation_state === 'WAITING' ? 'Acreditación en proceso. Puede tardar entre 1 y 2 días hábiles en reflejarse en tu estado de cuenta. No vuelvas a pagar.'
+    : 'No necesitás volver a pagar.';
   // There is no shared operation ID in these two sources. Never infer one
   // from an equal amount, method or date, even if both lists contain one row.
   const registered = runtime.paymentHistoryItems.map((item, index) => ({
@@ -79,12 +82,12 @@ export function paymentPanel() {
     const reference = shortReference(a.attempt_id);
     // Sort by the same local calendar day shown to the customer.
     const date = when.slice(0, 10).split('/').reverse().join('-');
-    const settled = a.accreditation_state === 'SETTLED';
+    const settled = a.accreditation_state === 'SETTLED' || invoices.some(i => i.id === a.idt && i.status === 'Pagada');
     const resumable = paymentReady() && canResumePayment(a);
     const paidElsewhere = a.state !== 'CONFIRMED' && invoiceAlreadyPaid(a);
     const title = settled ? 'Factura saldada' : resumable ? 'Enlace de pago disponible' : labels[a.state] || labels.UNCONFIRMED;
     const detail = paidElsewhere ? 'La factura ya figura pagada o tiene otro pago confirmado. No necesitás volver a pagar.'
-      : a.state === 'CONFIRMED' ? postingCopy(a)
+      : a.state === 'CONFIRMED' ? postingCopy(a, settled)
       : a.state === 'CANCELLED' ? 'Podés volver a intentar el pago desde esta factura.'
       : a.state === 'REJECTED' ? 'El pago fue rechazado y tu cuenta no tuvo cambios.'
       : resumable ? pendingAccreditationNotice + ' Si no completaste el pago, podés retomarlo desde la factura.'
@@ -102,12 +105,16 @@ export function paymentPanel() {
   const pagination=movements.length>MOVEMENTS_PER_PAGE ? `<nav class="movement-pagination" aria-label="Páginas de movimientos"><button type="button" class="text-action" data-action="movement-page" data-page="${page-1}" ${page===0?'disabled':''}>Anterior</button><span>Página ${page+1} de ${pages}</span><button type="button" class="text-action" data-action="movement-page" data-page="${page+1}" ${page===pages-1?'disabled':''}>Siguiente</button></nav>` : '';
   const loading = (runtime.paymentHistoryEnabled && ['idle', 'loading'].includes(runtime.paymentHistoryState)) ||
     (runtime.paymentsEnabled && ['idle', 'loading'].includes(runtime.paymentSync));
+  const reenter = runtime.paymentHistoryUnavailable || runtime.paymentHistoryState === 'expired';
   const errors = [runtime.paymentHistoryError, runtime.paymentError].filter(Boolean);
-  const message = errors.length
-    ? '<div role="alert"><p>' + errors.map(e).join(' ') + '</p>' +
+  const message = (reenter ? '<div role="alert"><p>Para ver tus comprobantes, volvé a ingresar.</p>' +
+    button('Volver a ingresar', 'logout', {secondary:true, attrs:'data-history-login="true"'}) + '</div>' : '') +
+    (errors.length ? '<div role="alert"><p>' + errors.map(e).join(' ') + '</p>' +
       button('Reintentar', 'movements-retry', { secondary: true, attrs: loading ? 'disabled' : '' }) + '</div>'
     : loading ? '<p role="status">Consultando movimientos…</p>'
-    : !movements.length ? '<p class="muted">Todavía no hay movimientos para mostrar.</p>' : '';
+    : reenter ? ''
+    : !runtime.paymentHistoryEnabled ? '<p class="muted">Solo se muestran los intentos de pago de este servicio en SIRO.</p>'
+    : !movements.length ? '<p class="muted">Todavía no hay movimientos para mostrar.</p>' : '');
   const note = registered.length && attemptRows.length
     ? '<p class="field-hint">Los intentos de SIRO y los comprobantes se muestran por separado. Pueden corresponder al mismo pago.</p>' : '';
   return `<section class="payment-status" aria-label="Movimientos de pago" aria-live="polite"><div class="movement-heading"><h2>Últimos movimientos</h2></div>${message}${note}${visible}${pagination}</section>`;

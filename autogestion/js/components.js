@@ -1,4 +1,4 @@
-import { addressLabel, invoices, money, runtime } from './data.js';
+import { addressLabel, cents, debt, invoices, money, runtime } from './data.js';
 
 export const escapeHTML = value => String(value ?? 'No disponible').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 export const icon = (name, extra = '') => `<svg class="icon ${extra}" aria-hidden="true" focusable="false"><use href="assets/icons.svg#${name}"></use></svg>`;
@@ -22,13 +22,22 @@ export const invoiceAlreadyPaid = attempt => !!attempt && (
   invoices.some(item => item.id === attempt.idt && item.status === 'Pagada') ||
   runtime.paymentItems.some(item => item.idt === attempt.idt && item.state === 'CONFIRMED')
 );
-export const canResumePayment = attempt => !invoiceAlreadyPaid(attempt) && ['PENDING', 'UNCONFIRMED'].includes(attempt?.state) && attempt.can_resume === true &&
-  !(runtime.paymentFocus?.fromReturn && runtime.paymentFocus.serviceId === String(runtime.selectedServiceId) &&
-    runtime.paymentFocus.attemptId === attempt.attempt_id);
+export function balanceCovers(amount) {
+  const total = cents(amount);
+  return total > 0 && (debt == null || cents(debt) >= total);
+}
+export function attemptPayable(attempt) {
+  const item = invoices.find(i => i.id === attempt?.idt);
+  return !!attempt && balanceCovers(attempt.amount) && (!item || (item.status === 'Pendiente' && item.amount === attempt.amount));
+}
+const isReturn = id => runtime.returnedIds.has(id) ||
+  (runtime.paymentFocus?.fromReturn && runtime.paymentFocus.serviceId === String(runtime.selectedServiceId) &&
+    runtime.paymentFocus.attemptId === id);
+export const canResumePayment = attempt => !invoiceAlreadyPaid(attempt) && ['PENDING', 'UNCONFIRMED'].includes(attempt?.state) &&
+  attempt.can_resume === true && attemptPayable(attempt) && !isReturn(attempt.attempt_id);
 function returnedPayment(item) {
-  const focus = runtime.paymentFocus;
-  if (!focus?.fromReturn || focus.serviceId !== String(runtime.selectedServiceId) || item.status === 'Pagada' || confirmedAttempt(item)) return null;
-  return runtime.paymentItems.find(a => a.attempt_id === focus.attemptId && a.idt === item.id && !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(a.state));
+  if (item.status === 'Pagada' || confirmedAttempt(item)) return null;
+  return runtime.paymentItems.find(a => isReturn(a.attempt_id) && a.idt === item.id && !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(a.state));
 }
 export function invoiceVisibleStatus(item) {
   const active = activePaymentAttempt(item);
@@ -42,7 +51,8 @@ export function invoiceVisibleStatus(item) {
   }
   if (item.status === 'Pagada' || !attempt) return { label: item.status, hint: '' };
   if (attempt.accreditation_state === 'SETTLED') return { label: 'Pagada', hint: '' };
-  return { label: 'Pago confirmado', hint: 'Acreditación en proceso. No vuelvas a pagar esta factura.' };
+  return { label: 'Pago confirmado', hint: attempt.accreditation_state === 'WAITING'
+    ? 'Acreditación en proceso. No vuelvas a pagar esta factura.' : 'No necesitás volver a pagar.' };
 }
 export function navigation(active, mobile = false) {
   return `<nav class="${mobile ? 'bottom-nav' : 'top-nav'}" aria-label="${mobile ? 'Navegación móvil' : 'Navegación principal'}">${routes.map(([id, label, symbol]) => `<a href="#/${id}" ${active === id ? 'aria-current="page"' : ''}>${mobile ? icon(symbol) : ''}<span>${label}</span></a>`).join('')}</nav>`;
@@ -78,9 +88,10 @@ export function invoicePaymentAction(item) {
     if (runtime.paymentSync === 'loading' || runtime.billingRefreshing) return { label: 'Consultando pagos…', busy: true };
     return { label: 'Consultar estado', action: 'billing-refresh' };
   }
+  if (!balanceCovers(item.amount)) return { label: 'Consultar estado', action: 'billing-refresh' };
   if (!active) return { label: 'Pagar', action: 'pay' };
   const returned = returnedPayment(item);
-  if (returned && runtime.paymentFocus.checking) return { label: 'Verificando pago…', busy: true };
+  if (returned && runtime.paymentFocus?.attemptId === returned.attempt_id && runtime.paymentFocus.checking) return { label: 'Verificando pago…', busy: true };
   if (returned) return { label: 'Consultar estado', action: 'payment-check', attempt: returned.attempt_id };
   if (canResumePayment(active)) return { label: 'Retomar pago', action: 'payment-resume', attempt: active.attempt_id };
   if (['CANCELLED', 'REJECTED'].includes(active.state) && active.phantom_posting_state === 'NOT_POSTED') {
@@ -95,6 +106,7 @@ export function invoicePayButton(item, attrs = '') {
   const { label, action, attempt, busy } = invoicePaymentAction(item);
   const controls = [
     'data-id="' + escapeHTML(item.id) + '"',
+    ['pay', 'payment-resume'].includes(action) ? 'data-cents="' + cents(item.amount) + '"' : '',
     attempt ? 'data-attempt="' + escapeHTML(attempt) + '"' : '',
     attrs, action ? '' : 'disabled', busy ? 'aria-busy="true"' : '',
   ].filter(Boolean);

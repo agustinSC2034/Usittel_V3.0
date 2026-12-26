@@ -34,6 +34,7 @@ async function checkWorker(source, scope) {
   let csrf='',revision='';
   const call=async(route,body,withCsrf=true)=>{
     const headers={Cookie:[...cookies.values()].join('; '),'X-Service-Revision':revision};
+    if(route==='payment-create') headers['X-Displayed-Cents']='1250075';
     if(body!==undefined) {
       headers['Content-Type']='application/json';
       if(withCsrf) headers['X-CSRF-Token']=csrf;

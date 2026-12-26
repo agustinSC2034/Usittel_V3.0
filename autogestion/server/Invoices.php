@@ -48,9 +48,15 @@ function checkInvoiceOffset(int $offset): void {
     if($offset!==0 && $offset!==($_SESSION['invoice_history']['nextOffset']??null)
         && !isset($_SESSION['invoice_history']['pages'][$offset])) throw new Failure('INVOICE_PAGE_SEQUENCE',409);
 }
-function rememberInvoicePage(array $page): array {
+function rememberInvoicePage(array $page,bool $preservePages=false): array {
     $offset=$page['offset'];$ids=array_column($page['items'],'id');
-    $state=$offset===0?['pages'=>[],'positions'=>[]]:($_SESSION['invoice_history']??['pages'=>[],'positions'=>[]]);
+    $state=$_SESSION['invoice_history']??['pages'=>[],'positions'=>[]];
+    // A second tab can read the same first page. Preserve pagination only
+    // for the same service and ordered IDs. Each detail is still re-read.
+    if($offset===0 && (!$preservePages || ($state['service']??null)!==($_SESSION['selected_ida']??null)
+        || ($state['pages'][0]??null)!==$ids)) {
+        $state=['pages'=>[],'positions'=>[],'service'=>$_SESSION['selected_ida']??null];
+    }
     if($offset!==0) {
         $previous=$state['pages'][$offset-INVOICE_PAGE_SIZE]??null;
         if($previous===null || count($previous)!==INVOICE_PAGE_SIZE) throw new Failure('INVOICE_PAGE_SEQUENCE',409);
@@ -61,7 +67,7 @@ function rememberInvoicePage(array $page): array {
     $state['pages'][$offset]=$ids;
     foreach($ids as $index=>$id) $state['positions'][$id]=$offset+$index;
     // A retry of an older page must not erase the continuation of a newer page.
-    if($offset===0 || $offset>=($state['lastOffset']??0)) {
+    if($offset>=($state['lastOffset']??0)) {
         $state['nextOffset']=$page['nextOffset'];$state['lastOffset']=$offset;$state['endReached']=$page['endReached'];
     }
     $_SESSION['invoice_history']=$state;

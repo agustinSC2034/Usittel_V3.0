@@ -108,10 +108,10 @@ function beginDialogRequest() {
   const intent = ++dialogIntent, generation = dataGeneration, hash = location.hash;
   return () => intent === dialogIntent && generation === dataGeneration && authenticated && location.hash === hash;
 }
-function openDialog(title, content) {
+function openDialog(title, content, trigger = document.activeElement) {
   ++dialogIntent;
   delete dialog.dataset.invoiceId;
-  if (!dialog.open) lastTrigger = document.activeElement;
+  if (!dialog.open) lastTrigger = trigger;
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">${title}</h2><button type="button" class="close-dialog" data-action="close" aria-label="Cerrar">${icon('x')}</button></div>${content}`;
   if (runtime.mode === 'phantom') dialog.querySelectorAll('[data-action]').forEach(control => {
     if (unavailable.includes(control.dataset.action)) { control.disabled = true; control.title = 'Todavía no disponible en esta etapa'; }
@@ -156,7 +156,8 @@ function render() {
   }
   activeRoute = route;
   if (changed && route === 'facturas' && runtime.paymentFocus?.fromReturn) schedulePaymentCheck();
-  const otherWarnings = runtime.warnings.some(code => code !== 'ACCOUNT_RECONCILIATION');
+  const otherWarnings = runtime.warnings.some(code => code !== 'ACCOUNT_RECONCILIATION' &&
+    !(code === 'BALANCE_UNAVAILABLE' && runtime.balanceRetrying));
   const notice = otherWarnings ? '<p class="demo-notice" role="status">Parte de la información no está disponible o requiere revisión.</p>' : '';
   if (route === 'facturas' && runtime.returnAttempt && history.state?.paymentReturn !== runtime.returnAttempt) {
     history.replaceState({ ...history.state, paymentReturn: runtime.returnAttempt }, '');
@@ -229,8 +230,8 @@ function wifiForm(requestId,dualBand) {
     <p class="field-hint">Ingresá los nuevos datos de tu red.</p>
     ${ssidField('Nombre de red 2,4 GHz','ssid')}
     ${dualBand?ssidField('Nombre de red 5 GHz','ssid5'):''}
-    <p id="wifi-password-rules" class="field-hint">Usá entre 8 y 20 caracteres, sin espacios ni tildes.</p>
     ${field('Nueva contraseña','wifi-new-password','password')}
+    <p id="wifi-password-rules" class="field-hint">Usá entre 8 y 20 caracteres, sin espacios ni tildes.</p>
     ${field('Repetí la contraseña','wifi-repeat','password')}
     <label class="wifi-confirm"><input type="checkbox" name="confirmed" required> Entiendo que mis dispositivos se desconectarán y tendré que volver a conectarlos.</label>
     <div role="status" aria-live="polite" id="wifi-result"></div>
@@ -238,13 +239,12 @@ function wifiForm(requestId,dualBand) {
 }
 function wifiFieldResult(form,name) {
   const field = form.elements[name];
-  if (name.startsWith('ssid') && field.value.startsWith(WIFI_SSID_PREFIX)) {
-    field.value = field.value.slice(WIFI_SSID_PREFIX.length);
-  }
+  // The prefix is stripped once on input, never again during submission.
   const value=field.value;
   const validation=name.startsWith('ssid')?validateWifiSsid(WIFI_SSID_PREFIX+value):validateWifiPassword(value);
-  const error=name==='wifi-repeat' && !validation.error && value!==form.elements['wifi-new-password'].value
-    ? 'Las contraseñas de Wi-Fi no coinciden.' : validation.error;
+  const error = name === 'wifi-repeat'
+    ? (value !== form.elements['wifi-new-password'].value ? 'Las contraseñas de Wi-Fi no coinciden.' : null)
+    : validation.error;
   const message=form.querySelector(`[id="${name}-error"]`);
   message.textContent=error||'';message.hidden=!error;
   if(error) form.elements[name].setAttribute('aria-invalid','true');
@@ -313,7 +313,7 @@ async function submitWifi(form,data) {
   const names=['ssid',...(form.elements.ssid5?['ssid5']:[]),'wifi-new-password','wifi-repeat'];
   const values={};let firstInvalid=null;
   for(const name of names) {values[name]=wifiFieldResult(form,name);if(values[name]===null && firstInvalid===null) firstInvalid=form.elements[name];}
-  if(firstInvalid) {result.innerHTML=operationAlert('error','Revisá el campo señalado.');firstInvalid.focus();return;}
+  if(firstInvalid) {result.textContent='';firstInvalid.focus();return;}
   if(data.get('confirmed')!=='on') {result.innerHTML=operationAlert('error','Confirmá que tendrás que volver a conectar tus dispositivos.');form.elements.confirmed.focus();return;}
   submit.disabled=true;const generation=Number(form.dataset.generation);
   const fields = Array.from(form.elements);
@@ -400,7 +400,7 @@ document.addEventListener('click', async event => {
     return;
   }
   if (action === 'show-login-help') {
-    openDialog('Dónde encontrar tus datos de acceso', `<div class="login-invoice-guide"><p>Buscá <strong>Información para el cliente</strong> en tu factura de USITTEL. Al final de ese apartado está el recuadro con tu usuario y contraseña.</p><a class="login-invoice-example" href="assets/factura-ejemplo-acceso.png" target="_blank" rel="noopener noreferrer" aria-label="Ver imagen de ejemplo completa"><svg viewBox="0 600 230 82" role="img" aria-label="Ejemplo del recuadro de la factura con Usuario y Contraseña"><image href="assets/factura-ejemplo-acceso.png" width="551" height="705"></image></svg><span>Ver imagen de ejemplo completa</span></a><p class="field-hint">Los datos de la imagen son solo de ejemplo. Usá los que figuran en tu propia factura.</p><div class="dialog-actions"><p>¿No encontrás tus datos?</p>${button('Contactanos', 'chat', { secondary: true, attrs: 'data-chat-topic="access-help"' })}</div></div>`);
+    openDialog('Dónde encontrar tus datos de acceso', `<div class="login-invoice-guide"><p>En tu factura, buscá tu usuario y contraseña en <strong>Información para el cliente</strong>.</p><a class="login-invoice-example" href="assets/factura-ejemplo-acceso.png" target="_blank" rel="noopener noreferrer" aria-label="Ver imagen de ejemplo completa"><svg viewBox="0 600 230 82" role="img" aria-label="Ejemplo del recuadro de la factura con Usuario y Contraseña"><image href="assets/factura-ejemplo-acceso.png" width="551" height="705"></image></svg><span>Ver imagen de ejemplo completa</span></a><p class="field-hint">Los datos de la imagen son solo de ejemplo.</p><div class="dialog-actions">${button('Contactanos', 'chat', { secondary: true, attrs: 'data-chat-topic="access-help"' })}</div></div>`);
     return;
   }
   const item = getInvoice(target.dataset.id);
@@ -408,9 +408,18 @@ document.addEventListener('click', async event => {
     if(runtime.connectionRefreshing || readDelays.has(readKey(action)))return;
     if(runtime.mode!=='phantom')return toast('Vista de demostración: no consulta un equipo real.');
     delayRead(action, 10000);
-    const generation=dataGeneration;++connectionRevision;runtime.connectionRefreshing=true;runtime.connectionError='';render();
-    try { const result=await request('service-connection',{});if(generation===dataGeneration&&authenticated)runtime.connectionDetails=result; }
-    catch(error) {if(generation===dataGeneration && error.code!=='SERVICE_RATE_LIMIT'){runtime.connectionError='No pudimos actualizar el estado. El dato anterior puede estar desactualizado.';await handleError(error);}}
+    const generation=dataGeneration, revision=++connectionRevision;
+    runtime.connectionRefreshing=true;runtime.connectionError='';render();
+    try {
+      const result=await request('service-connection',{});
+      if(generation===dataGeneration && authenticated && revision===connectionRevision) runtime.connectionDetails=result;
+    } catch(error) {
+      if (generation===dataGeneration && isSessionError(error)) await handleError(error);
+      else if(generation===dataGeneration && revision===connectionRevision && error.code!=='SERVICE_RATE_LIMIT'){
+        runtime.connectionError='No pudimos actualizar el estado. El dato anterior puede estar desactualizado.';
+        await handleError(error);
+      }
+    }
     finally {
       if(generation===dataGeneration) {
         runtime.connectionRefreshing=false;
@@ -437,12 +446,12 @@ document.addEventListener('click', async event => {
       clearTimeout(toastTimer);
       toastElement.classList.remove('visible');
       toastElement.textContent = '';
-      openDialog('Configurar Wi-Fi',wifiForm(preparation.requestId,preparation.dualBand===true));
+      openDialog('Configurar Wi-Fi',wifiForm(preparation.requestId,preparation.dualBand===true), target);
     } catch(error) {
       if (current()) {
         if (error.code === 'WIFI_UNAVAILABLE') {
           openDialog('Configurar Wi-Fi', '<p>Este equipo necesita asistencia para cambiar el Wi-Fi.</p>' +
-            button('Consultar con Soporte', 'chat', { attrs: 'data-chat-topic="technical-support"' }));
+            button('Consultar con Soporte', 'chat', { attrs: 'data-chat-topic="technical-support"' }), target);
           return;
         }
         if (dialog.open && !isSessionError(error)) dialog.close();
@@ -611,10 +620,14 @@ document.addEventListener('click', async event => {
     const current = beginDialogRequest(); target.disabled = true;
     try {
       const result = await request(`invoice?id=${encodeURIComponent(item.id)}`);
-      if (current() && getInvoice(item.id) === item && result.item?.id === item.id) {
-        Object.assign(item, result.item);
-        invoiceDialog(item);
-      }
+      if (!current() || result.item?.id !== item.id) return;
+      const latest = getInvoice(item.id);
+      if (!latest) return;
+      // A refresh may have replaced the row while the detail was in flight.
+      // Never copy an older amount or status over a more recent overview.
+      if (latest === item) Object.assign(latest, result.item);
+      invoiceDialog(latest);
+      checkSettledBalance();
     } catch(error) { if (current()) await handleError(error); }
     finally { target.disabled = false; }
     return;
@@ -715,7 +728,13 @@ document.addEventListener('input', event => {
   const form=event.target.closest('form');
   if(form?.id!=='wifi-live-form' || !['ssid','ssid5','wifi-new-password','wifi-repeat'].includes(event.target.name)) return;
   const name = event.target.name;
-  if (name.startsWith('ssid')) wifiFieldResult(form,name);
+  if (name.startsWith('ssid')) {
+    if (event.target.value.startsWith(WIFI_SSID_PREFIX) && (!event.inputType || event.data === event.target.value || event.inputType === 'insertFromPaste' ||
+        event.inputType === 'insertReplacementText' || event.target.value === WIFI_SSID_PREFIX)) {
+      event.target.value = event.target.value.slice(WIFI_SSID_PREFIX.length);
+    }
+    wifiFieldResult(form,name);
+  }
   else {
     for (const key of name === 'wifi-repeat' ? [name] : [name,'wifi-repeat']) {
       form.elements[key].removeAttribute('aria-invalid');
@@ -893,7 +912,10 @@ async function refreshOverviewSnapshot(generation, keepPages) {
   }
   if (!current()) return;
   // Commit a single snapshot, even if a later page failed.
-  applyOverview({ ...overview, invoices: page }, { keepConnection: connectionAtStart !== connectionRevision });
+  const keepConnection = connectionAtStart !== connectionRevision;
+  if (!keepConnection) ++connectionRevision;
+  applyOverview({ ...overview, invoices: page }, { keepConnection });
+  retryMissingBalance();
   if (dialog.open && dialog.dataset.invoiceId && !getInvoice(dialog.dataset.invoiceId)) dialog.close();
   paintBilling();
   if (failure) throw failure;
@@ -911,13 +933,28 @@ async function checkDirectInvoice() {
     if (activeRoute === 'inicio') paintBilling();
   } catch { /* Ver facturas stays available. */ }
 }
+async function retryMissingBalance() {
+  if (!runtime.balanceRetrying) return;
+  const snapshot = invoices;
+  try {
+    const account = await request('balance-check');
+    if (snapshot === invoices && authenticated) updateBalance(account);
+  } catch { /* Keep the unavailable notice and the normal manual refresh. */ }
+  finally {
+    if (snapshot === invoices && authenticated) {
+      runtime.balanceRetrying = false;
+      paintBilling();
+    }
+  }
+}
 let lastBalanceCheck;
 function checkSettledBalance() {
   if (runtime.billingRefreshing || !runtime.endReached || invoices.length !== 1 || !(debt > 0)) return;
   const settled = runtime.paymentItems.find(a => a.state === 'CONFIRMED' && a.idt === invoices[0].id &&
     (a.accreditation_state === 'SETTLED' || invoices[0].status === 'Pagada'));
-  if (!settled || lastBalanceCheck === settled.attempt_id) return;
-  lastBalanceCheck = settled.attempt_id;
+  const key = settled?.attempt_id || (invoices[0].status === 'Pagada' ? 'invoice-' + invoices[0].id : null);
+  if (!key || lastBalanceCheck === dataGeneration + ':' + key) return;
+  lastBalanceCheck = dataGeneration + ':' + key;
   const snapshot = invoices;
   const current = () => authenticated && snapshot === invoices && !runtime.billingRefreshing;
   setTimeout(async () => {
@@ -1072,6 +1109,7 @@ async function loadOverview() {
     const data = await request('overview');
     if (generation !== dataGeneration || !authenticated) return;
     applyOverview(data);
+    retryMissingBalance();
     if (!runtime.paymentsEnabled) resyncingService = false;
     void refreshPayments();
   } catch (error) {

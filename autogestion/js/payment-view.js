@@ -28,13 +28,12 @@ export function paymentStatusBanner() {
       : 'Volvé a consultar o pedí ayuda. Si ya pagaste, no vuelvas a pagar.';
     return '<div role="status">' + operationAlert('warning', 'No pudimos verificar tu pago en este servicio', detail) + recoveryTools() + '</div>';
   }
-  if (runtime.paymentError) return '<div role="status">' +
-    operationAlert('warning', 'No pudimos verificar los pagos', runtime.paymentError) + recoveryTools() + '</div>';
   const focus = runtime.paymentFocus;
-  if (!focus || String(runtime.selectedServiceId) !== focus.serviceId) {
-    return '';
-  }
-  const focused = runtime.paymentItems.find(item => item.attempt_id === focus.attemptId);
+  const focused = focus && String(runtime.selectedServiceId) === focus.serviceId
+    ? runtime.paymentItems.find(item => item.attempt_id === focus.attemptId) : null;
+  if (runtime.paymentError && focused?.state !== 'CONFIRMED') return '<div role="status">' +
+    operationAlert('warning', 'No pudimos verificar los pagos', runtime.paymentError) + recoveryTools() + '</div>';
+  if (!focused) return '';
   const attempt = focused?.state === 'CONFIRMED' ? focused :
     runtime.paymentItems.find(item => item.idt === focused?.idt && item.state === 'CONFIRMED') || focused;
   if (!attempt) return '';
@@ -105,7 +104,7 @@ export function paymentPanel() {
     const reference = shortReference(a.attempt_id);
     // Sort by the same local calendar day shown to the customer.
     const date = when.slice(0, 10).split('/').reverse().join('-');
-    const settled = a.accreditation_state === 'SETTLED' || invoices.some(i => i.id === a.idt && i.status === 'Pagada');
+    const settled = a.accreditation_state === 'SETTLED' || a.recoveryInvoice?.status === 'Pagada' || invoices.some(i => i.id === a.idt && i.status === 'Pagada');
     const resumable = paymentReady() && canResumePayment(a);
     const paidElsewhere = a.state !== 'CONFIRMED' && invoiceAlreadyPaid(a);
     const title = settled ? 'Factura saldada' : resumable ? 'Enlace de pago disponible' : labels[a.state] || labels.UNCONFIRMED;
@@ -120,7 +119,7 @@ export function paymentPanel() {
       <h3>${title}</h3><p>Factura ${e(a.idt)} · ${money(a.amount)}</p>
       <p class="field-hint">Intento SIRO${when ? ' · ' + e(when) : ''}${reference ? ' · Ref. ' + e(reference) : ''}</p>
       <p class="field-hint">${detail}</p>
-      ${canCheck(a.state) ? button('Consultar estado', 'payment-check', { secondary: true, attrs: `data-attempt="${e(a.attempt_id)}"` }) : ''}</div>` };
+      ${!settled && !paidElsewhere && canCheck(a.state) ? button('Consultar estado', 'payment-check', { secondary: true, attrs: `data-attempt="${e(a.attempt_id)}"` }) : ''}</div>` };
   });
   const archived = attemptRows.filter(row => row.archived);
   const archive = archived.length ? `<details class="payment-recovery"><summary>Intentos cancelados o rechazados (${archived.length})</summary>${archived.map(row=>row.html).join('')}</details>` : '';

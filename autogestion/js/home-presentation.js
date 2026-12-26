@@ -32,9 +32,12 @@ export function invoiceSummary(invoices, endReached) {
 
 export function homeAccount(invoices, debt, warnings, endReached) {
   if (runtime.mode === 'phantom') {
-    if (runtime.returnAttempt || runtime.paymentError)
+    const confirmedReturn = runtime.paymentFocus?.fromReturn &&
+      runtime.paymentFocus.serviceId === String(runtime.selectedServiceId) &&
+      runtime.paymentItems.some(a => a.attempt_id === runtime.paymentFocus.attemptId && a.state === 'CONFIRMED');
+    if (runtime.returnAttempt || (runtime.paymentError && !confirmedReturn))
       return { tone: 'warning', text: 'Revisá el estado del pago en Facturas antes de volver a pagar.' };
-    if (runtime.paymentsEnabled && ['loading', 'idle'].includes(runtime.paymentSync))
+    if (!confirmedReturn && runtime.paymentsEnabled && ['loading', 'idle'].includes(runtime.paymentSync))
       return { tone: 'info', text: 'Consultando pagos…' };
   }
   if (credit > 0 && debt === 0) return { tone: 'success', text: money(credit) + ' a favor' };

@@ -18,6 +18,8 @@ const reasons = {
 let lab = false, sample = '', nonce = '', offline = false, busy = false;
 let number = '', preview = null, startPreview = false;
 let methods = [];
+let lastLookup = 0;
+let departed = false;
 const route = name => lab || preview ? name + '?case=' + sample : name;
 const button = (label, id, disabled = false) =>
   `<button type="button" class="button" id="${id}" ${disabled ? 'disabled' : ''}>${label}</button>`;
@@ -37,7 +39,7 @@ function result({ state, type, last, date, cancelNonce }) {
     registered: ['success', offline ? 'Simulación completada' : 'Adhesión registrada',
       `${detail}. ${lab ? (offline ? 'El CBU de ejemplo quedó en esta PC.' : 'Roela confirmó que sigue vigente.') : 'SIRO confirmó que el débito automático está vigente para este servicio.'}`],
     review: ['warning', 'Tu adhesión necesita revisión', 'Contactanos antes de hacer otra solicitud.'],
-    pending: ['info', 'Adhesión en revisión', 'Volvé a consultar el estado más tarde. No hace falta enviarla otra vez.'],
+    pending: ['info', 'Todavía no pudimos confirmar la adhesión.', 'Volvé a consultar más tarde. No hace falta enviarla otra vez.'],
     rejected: ['warning', 'No se pudo registrar la adhesión', 'Contactanos para revisar el medio de pago.'],
     cancelled: ['success','Débito automático dado de baja','SIRO confirmó la baja para este servicio.'],
     cancel_unconfirmed: ['info','Baja sin confirmar','Volvé a consultar el estado antes de continuar.'],
@@ -57,7 +59,10 @@ function result({ state, type, last, date, cancelNonce }) {
       lock(true);
       show('<p role="status">Consultando la baja en SIRO…</p>');
       try { result(await request('debit-cancel', {nonce:cancelNonce, consent:true})); }
-      catch { result({state:'cancel_unconfirmed'}); }
+      catch (error) {
+        if (error.code === 'DEBIT_EXPIRED') await recheckDebit('expired');
+        else if (!staleValidation(error)) result({state:'cancel_unconfirmed'});
+      }
       finally { lock(false); }
     };
   };
@@ -114,13 +119,15 @@ function confirm(type, last) {
     try {
       const response = request(route('debit-enroll'), data);
       delete data.number;
-      result(await response);
+      const enrollment = await response;
+      if (enrollment.state === 'pending' && !lab && !preview) await recheckDebit('enrollment');
+      else result(enrollment);
     } catch (error) {
       if (staleValidation(error)) return;
       if (error.status && error.status < 500) {
         show(operationAlert('warning', 'No pudimos completar la solicitud',
           reasons[error.code] || 'Volvé a entrar desde Facturas y verificá tu servicio.'));
-      } else result({ state: 'pending' });
+      } else await recheckDebit('enrollment');
     } finally { lock(false); }
   };
 }
@@ -180,11 +187,38 @@ function choose(method, previous = '') {
   };
 }
 
+// A lost response is not proof of enrollment. Read once without replaying
+// either write, respecting the two-second interval on debit-info.
+async function recheckDebit(reason) {
+  const expired = reason === 'expired';
+  const notice = expired ? 'La consulta venció. No se envió la baja.' : '';
+  show('<p role="status">' + (notice ? notice + ' ' : '') + 'Consultando tu adhesión…</p>');
+  const delay = lastLookup + 2100 - Date.now();
+  if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+  if (departed) return;
+  try {
+    lastLookup = Date.now();
+    const info = await request(route('debit-info'), {});
+    if (departed) return;
+    if (['registered','pending','review','rejected','cancelled'].includes(info.state)) {
+      result(info);
+      if (notice) panel.insertAdjacentHTML('afterbegin', '<p class="debit-note">' + notice + '</p>');
+      return;
+    }
+  } catch (error) {
+    if (departed || staleValidation(error)) return;
+  }
+  show(operationAlert('info', notice || 'No pudimos confirmar la adhesión.',
+    'Consultá el estado antes de volver a intentarlo.') + button('Volver a consultar', 'refresh'));
+  panel.querySelector('#refresh').onclick = load;
+}
+
 async function load() {
   if (busy) return;
   lock(true); number = ''; nonce = '';
   show('<p role="status">Consultando tu adhesión…</p>');
   try {
+    lastLookup = Date.now();
     const info = await request(route('debit-info'), startPreview ? { newPreview: true } : {});
     startPreview = false;
     if (preview && info.source !== 'simulacion') { result({ state: 'review' }); return; }
@@ -289,6 +323,6 @@ window.addEventListener('storage', event => {
   document.querySelector('#billing-background')?.replaceChildren();
   location.replace('./#/login');
 });
-window.addEventListener('pagehide', () => { number = ''; nonce = ''; panel.replaceChildren(); });
+window.addEventListener('pagehide', () => { departed = true; number = ''; nonce = ''; panel.replaceChildren(); });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 boot();

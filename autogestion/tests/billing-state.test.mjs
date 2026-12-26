@@ -347,6 +347,52 @@ test('el resumen nuevo prevalece y evita ofrecer adhesión a un suspendido', () 
   runtime.debitEnrollment = false;
 });
 
+test('un fallo posterior no contradice la confirmación del mismo servicio', () => {
+  runtime.paymentItems = [attempt];
+  runtime.paymentFocus = {attemptId:attempt.attempt_id, serviceId:'1', fromReturn:true};
+  runtime.paymentSync = 'error';
+  runtime.paymentError = 'Error posterior';
+  assert.match(paymentStatusBanner(), /Pago confirmado/);
+  assert.doesNotMatch(billing()+home(), /No pudimos verificar|Error posterior|Revisá el estado del pago/);
+  assert.doesNotMatch(billing(), checkout);
+  runtime.selectedServiceId = '5';
+  assert.doesNotMatch(paymentStatusBanner(), /Pago confirmado/);
+  assert.match(paymentStatusBanner(), /Error posterior/);
+});
+
+test('las pendientes preceden al débito sin cambiar el orden de los datos', () => {
+  const rows = [{...invoice,period:'Diciembre'}, {...invoice,id:'222',period:'Noviembre'},
+    {...invoice,id:'111',period:'Octubre',status:'Pagada'}];
+  setupInvoices(rows);
+  runtime.paymentItems = [attempt];
+  runtime.debitEnrollment = true;
+  const html = billing();
+  const index = html.indexOf('data-action="debit-open"');
+  assert.ok(html.indexOf('Noviembre') >= 0 && html.indexOf('Noviembre') < index);
+  assert.ok(index < html.indexOf('Diciembre') && index < html.indexOf('Octubre'));
+  assert.equal(rows[0].id,'123');
+  runtime.debitEnrollment = false;
+});
+
+test('Movimientos no invita a consultar un intento de una factura ya saldada', () => {
+  runtime.paymentItems = [{...attempt,state:'PENDING',accreditation_state:'UNKNOWN'}];
+  assert.match(paymentPanel(), /Consultar estado/);
+  setupInvoices([{...invoice,status:'Pagada'}]);
+  assert.match(paymentPanel(), /Factura saldada/);
+  assert.doesNotMatch(paymentPanel(), /Consultar estado/);
+});
+
+test('la recuperación de saldo conserva avisos ajenos y no ofrece pago durante la lectura', async () => {
+  const data = await import('../js/data.js');
+  applyOverview({customer:{}, account:{debt:null,credit:null}, invoices:{items:[invoice],endReached:true,nextOffset:null},
+    warnings:['BALANCE_UNAVAILABLE','COMMERCIAL_UNAVAILABLE']});
+  assert.equal(runtime.balanceRetrying,true);
+  assert.doesNotMatch(billing(), checkout);
+  data.updateBalance({debt:0,credit:0});
+  assert.deepEqual(runtime.warnings,['COMMERCIAL_UNAVAILABLE','ACCOUNT_RECONCILIATION']);
+  assert.equal(data.debt,0);
+});
+
 test('credenciales erróneas y diagnóstico técnico sin contenido de la consulta',async t=>{
   const {request} = await import('../js/api.js');
   const fetch = t.mock.method(globalThis,'fetch',async()=>Response.json({}));

@@ -1,4 +1,5 @@
 import './push-config.js';
+import { runtime } from './data.js';
 import { request } from './api.js';
 
 const { version, firebase, vapidKey } = globalThis.miUsittelPush;
@@ -28,7 +29,8 @@ function finishInvitation() {
 function renderInvitation() {
   let invitation = document.querySelector('#push-invitation');
   const installed = installedThisVisit || matchMedia('(display-mode: standalone)').matches;
-  if (!installed || !enabled || !checked || !supported() || active || invitationHandled
+  const returning = runtime.returnAttempt || (runtime.paymentFocus?.fromReturn && location.hash === '#/facturas');
+  if (returning || !installed || !enabled || !checked || !supported() || active || invitationHandled
       || Notification.permission === 'denied') {
     invitation?.remove();
     return;

@@ -17,7 +17,7 @@ const confirmedAttempt = item => runtime.mode === 'phantom' ? runtime.paymentIte
 const activePaymentAttempt = item => runtime.mode === 'phantom' ? confirmedAttempt(item) || runtime.paymentItems.find(a => a.idt === item.id && !['CANCELLED','REJECTED'].includes(a.state)) || runtime.paymentItems.find(a => a.idt === item.id) : null;
 // A list error is not evidence that this invoice has never been paid.
 export const paymentReady = () => runtime.paymentsEnabled && runtime.paymentSync === 'ready' &&
-  !runtime.paymentError && !runtime.returnAttempt && !runtime.billingRefreshing;
+  !runtime.paymentError && !runtime.returnAttempt && !runtime.billingRefreshing && !runtime.balanceRetrying;
 export const invoiceAlreadyPaid = attempt => !!attempt && (
   attempt.recoveryInvoice?.status === 'Pagada' ||
   invoices.some(item => item.id === attempt.idt && item.status === 'Pagada') ||
@@ -90,6 +90,7 @@ export function invoicePaymentAction(item) {
     return { label: active.accreditation_state === 'SETTLED' ? 'Pago registrado' : 'Pago confirmado' };
   }
   if (!runtime.paymentsEnabled) return { label: 'Pago no disponible' };
+  if (runtime.balanceRetrying) return { label: 'Consultando saldo…', busy: true };
   if (!paymentReady()) {
     if (runtime.paymentSync === 'loading' || runtime.billingRefreshing) return { label: 'Consultando pagos…', busy: true };
     return { label: 'Consultar estado', action: 'billing-refresh' };
@@ -146,9 +147,13 @@ export function invoiceActions(item) {
   const showPayment = real ? invoiceVisibleStatus(item).label !== 'Pagada' && item.status === 'Pendiente' : item.status !== 'Pagada';
   return `<div class="invoice-actions">${action('Ver factura', 'invoice', item.id, 'file-text')}${download}${showPayment ? invoicePayButton(item) : ''}</div>`;
 }
-export function invoiceTable(items, full = false, afterFirst = '') {
+export function invoiceTable(items, full = false, promotion = '') {
   if (!items.length) return `<p class="muted">${runtime.warnings.includes('INVOICES_UNAVAILABLE') ? 'Facturas no disponibles en este momento.' : 'No hay facturas para mostrar.'}</p>`;
-  const rows = items.map((item, index) => {
+  // Keep the original array in server order for pagination and latest-invoice downloads.
+  const priority = item => ['Pendiente', 'En verificación'].includes(invoiceVisibleStatus(item).label);
+  const pending = full ? items.filter(priority) : [];
+  const displayItems = pending.length ? [...pending, ...items.filter(item => !priority(item))] : items;
+  const rows = displayItems.map((item, index) => {
     const visible = invoiceVisibleStatus(item);
     const focused = runtime.paymentFocus;
     const returning = focused?.fromReturn && runtime.paymentItems.some(a =>
@@ -160,7 +165,7 @@ export function invoiceTable(items, full = false, afterFirst = '') {
       ${full ? `<span class="invoice-due" role="cell">${item.due ? `<span class="mobile-only">Vence el </span>${escapeHTML(item.due)}` : 'Vencimiento no informado'}</span>` : ''}
       <span class="invoice-status" role="cell">${status(visible.label)}${hint ? `<small>${hint}</small>` : ''}</span>
       ${full ? `<div class="invoice-action-cell" role="cell">${hint ? `<p class="invoice-mobile-hint">${hint}</p>` : ''}${invoiceActions(item)}</div>` : ''}
-    </div>${index === 0 ? afterFirst : ''}`;
+    </div>${index === Math.max(0, pending.length - 1) ? promotion : ''}`;
   }).join('');
   return `<div class="invoice-table ${full ? 'invoice-table-full' : 'invoice-table-preview'}" role="table" aria-label="${full ? 'Facturas y comprobantes' : 'Últimas facturas'}"><div class="invoice-head" role="row"><span role="columnheader">Período</span><span role="columnheader">Importe</span>${full ? '<span role="columnheader">Vencimiento</span>' : ''}<span role="columnheader">Estado</span>${full ? '<span role="columnheader">Acciones</span>' : ''}</div>${rows}</div>`;
 }

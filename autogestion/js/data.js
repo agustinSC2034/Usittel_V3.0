@@ -20,6 +20,7 @@ export function cents(value) {
   return Number.isSafeInteger(n) && n / 100 === value ? n : null;
 }
 export function clearData() {
+  runtime.balanceRetrying = false;
   runtime.directInvoiceId = null;
   runtime.serviceRequestsUnavailable = false;
   runtime.requestRefreshing = null; runtime.requestError = '';
@@ -71,6 +72,7 @@ export function applyOverview(data, { keepConnection = false } = {}) {
   invoices = data.invoices.items;
   debt = data.account.debt; credit = data.account.credit; nextDue = data.nextDue;
   runtime.warnings = data.warnings;
+  runtime.balanceRetrying = runtime.mode === 'phantom' && debt == null && runtime.warnings.includes('BALANCE_UNAVAILABLE');
   runtime.nextOffset = data.invoices.nextOffset;
   runtime.endReached = data.invoices.endReached === true;
 }
@@ -78,6 +80,8 @@ export function updateBalance(account) {
   if (!Number.isFinite(account?.debt) || !Number.isFinite(account.credit)) return;
   debt = account.debt;
   credit = account.credit;
+  runtime.warnings = runtime.warnings.filter(code => !['BALANCE_UNAVAILABLE','ACCOUNT_RECONCILIATION'].includes(code));
+  if (!debt && invoices.some(item => item.status === 'Pendiente')) runtime.warnings.push('ACCOUNT_RECONCILIATION');
 }
 export function appendInvoices(data) {
   const ids = new Set(invoices.map(i=>i.id));

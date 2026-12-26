@@ -302,7 +302,18 @@
   .login-invoice-example { display:block; max-width:470px; margin:0 auto; border:1px solid var(--line); border-radius:8px; overflow:hidden; text-align:center; }
   .login-invoice-example svg { display:block; width:100%; height:auto; }
   .login-invoice-example span { display:block; padding:10px; color:var(--green); font-size:14px; font-weight:600; }
-  .login-invoice-guide .dialog-actions { align-items:flex-start; }
+  .login-invoice-guide .dialog-actions { align-items:flex-start; margin-top:12px; }
+  @media (max-height:650px) {
+    dialog:has(.login-invoice-guide) { padding:16px; max-height:94dvh; }
+    dialog:has(.login-invoice-guide) .dialog-heading { margin-bottom:10px; }
+    .login-invoice-guide > p { margin-bottom:8px; }
+    .login-invoice-example { max-width:250px; }
+  }
+  @media (max-height:480px) and (min-width:620px) {
+    .login-invoice-guide { display:grid; grid-template-columns:1fr 1fr; align-items:center; gap:0 18px; }
+    .login-invoice-example { grid-column:2; grid-row:1 / 4; }
+    .login-invoice-guide > p, .login-invoice-guide .dialog-actions { grid-column:1; }
+  }
   dialog { border:1px solid var(--line); border-radius:12px; width:calc(100% - 32px); max-width:490px; max-height:85dvh; padding:28px; color:var(--ink); background:#fff; margin:auto; overflow-y:auto; box-shadow:0 12px 45px #101c3524; }
   dialog::backdrop { background:#13203950; }
   .dialog-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:18px; }

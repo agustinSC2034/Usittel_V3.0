@@ -66,7 +66,10 @@ function result({ state, type, last, date, cancelNonce }) {
       finally { lock(false); }
     };
   };
-  panel.querySelector('#refresh').onclick = load;
+  panel.querySelector('#refresh').onclick = () => {
+    if (state === 'registered' && Date.now() - lastLookup < 2100) return;
+    void load();
+  };
 }
 
 function staleValidation(error) {

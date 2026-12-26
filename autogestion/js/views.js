@@ -27,6 +27,16 @@ export function directInvoice() {
   const item = directCandidate();
   return (runtime.endReached && runtime.nextOffset === null) || runtime.directInvoiceId === item?.id ? item : null;
 }
+function debitAccess() {
+  const banner = debitBanner();
+  // SIRO needs a code from an invoice. A temporary outage does not prove the list is empty.
+  if (banner && runtime.debitEnrollment && !invoices.length && runtime.endReached &&
+      !runtime.warnings.includes('INVOICES_UNAVAILABLE')) {
+    return '<p class="field-hint">Podrás consultar el débito automático cuando tengas tu primera factura.</p>';
+  }
+  return banner;
+}
+
 export function home() {
   const connection = homeConnection(customer, runtime.connectionDetails);
   const account = homeAccount(invoices, debt, runtime.warnings, runtime.endReached);
@@ -41,7 +51,7 @@ export function home() {
   return `<header class="home-intro"><h1 tabindex="-1">${customer.name ? 'Hola, ' + e(customer.name) : 'Inicio'}</h1>${runtime.services.length > 1 ? '' : `<div class="home-contract"><p>${icon('map-pin')}${e(addressLabel(customer.address))}</p>${serviceId !== null && serviceId !== undefined && serviceId !== '' ? `<span>Contrato N.º ${e(serviceId)}</span>` : ''}</div>`}${runtime.servicesUnavailable ? '<p class="field-hint">No pudimos verificar otros servicios asociados.</p>' : ''}</header>
   <section class="home-hero home-hero-${connection.tone}" aria-labelledby="home-status-title"><div class="home-hero-main"><span class="home-hero-icon">${icon(connection.icon)}</span><div><p class="eyebrow">Estado del servicio</p><h2 id="home-status-title">${connection.title}</h2><p>${connection.description}</p>${customer.plan ? `<p class="home-plan">${e(planLabel(customer.plan))}</p>` : ''}</div></div><div class="home-hero-actions"><a class="text-action" href="#/servicio">Ver mi servicio</a></div></section>
   <section class="home-account" aria-labelledby="home-account-title"><div><h2 id="home-account-title">Mi cuenta</h2><p class="home-account-status home-account-${account.tone}">${icon(account.tone === 'success' ? 'check' : 'info')}${e(accountText)}</p></div>${accountAction}</section>
-  ${debitBanner()}
+  ${debitAccess()}
   <nav class="home-actions" aria-label="Accesos rápidos"><h2>¿Qué necesitás hacer?</h2><div>${button('Configurar Wi-Fi','wifi-settings',{secondary:true,iconName:'wifi'})}${download}<a class="button button-secondary" href="${SPEEDTEST_URL}" target="_blank" rel="noopener noreferrer">${icon('activity')}Test de velocidad</a>${button('Necesito ayuda','chat',{secondary:true,iconName:'headphones'})}</div></nav>`;
 }
 export function billing() {
@@ -54,7 +64,7 @@ export function billing() {
     !invoices.some(i => i.id === a.idt && i.status === 'Pagada'));
   const canPay = paymentReady() && invoices.some(item => ['pay','payment-resume'].includes(invoicePaymentAction(item).action));
   const tabs = movementsAvailable ? `<div class="billing-tabs" role="tablist" aria-label="Facturación"><button type="button" id="billing-tab-invoices" role="tab" aria-selected="${!movements}" aria-controls="billing-panel-invoices" data-action="billing-tab" data-view="invoices">Facturas</button><button type="button" id="billing-tab-movements" role="tab" aria-selected="${movements}" aria-controls="billing-panel-movements" data-action="billing-tab" data-view="movements">Movimientos</button></div>` : '';
-  const invoiceContent = `<section id="billing-panel-invoices" role="tabpanel" aria-labelledby="billing-tab-invoices"><section class="debt-strip" aria-label="Resumen de deuda"><p>${credit > 0 ? 'Saldo a favor' : 'Deuda total'}</p><p class="amount">${runtime.balanceRetrying ? 'Consultando saldo…' : money(credit > 0 ? credit : debt)}</p>${(!focusedSuccess && summary.confirmed) || summary.checking ? `<p class="billing-breakdown">${e(summary.text)}</p>` : ''}${unpostedConfirmed ? '<p class="field-hint">Tu saldo puede tardar en reflejar pagos recientes.</p>' : ''}</section>${invoiceTable(invoices, true, debitBanner())}${runtime.nextOffset !== null ? button(runtime.invoicesLoading ? 'Cargando…' : 'Cargar más', 'more-invoices', { secondary: true, attrs: runtime.invoicesLoading || runtime.billingRefreshing ? 'disabled' : '' }) : ''}${canPay ? `<p class="billing-note">${icon('external-link')} Al elegir Pagar, vas al portal de SIRO, nuestro proveedor de pagos. Si ya pagaste, consultá Movimientos antes de volver a intentar.</p>` : ''}</section>`;
+  const invoiceContent = `<section id="billing-panel-invoices" role="tabpanel" aria-labelledby="billing-tab-invoices"><section class="debt-strip" aria-label="Resumen de deuda"><p>${credit > 0 ? 'Saldo a favor' : 'Deuda total'}</p><p class="amount">${runtime.balanceRetrying ? 'Consultando saldo…' : money(credit > 0 ? credit : debt)}</p>${(!focusedSuccess && summary.confirmed) || summary.checking ? `<p class="billing-breakdown">${e(summary.text)}</p>` : ''}${unpostedConfirmed ? '<p class="field-hint">Tu saldo puede tardar en reflejar pagos recientes.</p>' : ''}</section>${invoiceTable(invoices, true, debitAccess())}${runtime.nextOffset !== null ? button(runtime.invoicesLoading ? 'Cargando…' : 'Cargar más', 'more-invoices', { secondary: true, attrs: runtime.invoicesLoading || runtime.billingRefreshing ? 'disabled' : '' }) : ''}${canPay ? `<p class="billing-note">${icon('external-link')} Al elegir Pagar, vas al portal de SIRO, nuestro proveedor de pagos. Si ya pagaste, consultá Movimientos antes de volver a intentar.</p>` : ''}</section>`;
   const movementContent = `<section id="billing-panel-movements" role="tabpanel" aria-labelledby="billing-tab-movements">${paymentPanel()}</section>`;
   return `<div class="billing-heading"><div><h1 tabindex="-1">Facturas</h1></div>${runtime.mode === 'phantom' ? `<button type="button" class="billing-refresh" data-action="billing-refresh" aria-label="Actualizar facturas y movimientos" title="Actualizar" ${runtime.billingRefreshing || runtime.invoicesLoading ? 'disabled aria-busy="true"' : ''}>${icon('refresh-cw')}</button>` : ''}</div>${tabs}${movements ? (runtime.returnAttempt ? paymentStatusBanner() : '') + movementContent : paymentStatusBanner() + invoiceContent}`;
 }

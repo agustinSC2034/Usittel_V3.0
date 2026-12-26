@@ -288,7 +288,13 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
                 if(!is_string($displayed) || $displayed!==(string)paymentCents($row['Total']??null)) {
                     throw new Failure('PAYMENT_INVOICE_CHANGED',409);
                 }
-                $debt=$ph->balance($ida)['debt'];
+                try { $debt=$ph->balance($ida)['debt']; }
+                catch (Failure $e) {
+                    // create() checks the invoice before reserving or contacting SIRO.
+                    if ($route!=='payment-create' || $e->http<500) throw $e;
+                    diagnostic($e);
+                    throw new Failure('PAYMENT_START_BALANCE_UNAVAILABLE',503);
+                }
                 if($debt<=0 || paymentCents($debt)<paymentCents($row['Total']??null)) {
                     throw new Failure('PAYMENT_BALANCE',409);
                 }

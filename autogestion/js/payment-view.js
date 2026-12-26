@@ -76,7 +76,7 @@ export function paymentPanel() {
   const labels = { CREATING: 'Preparando pago...', PENDING: 'Pago pendiente', CONFIRMED: 'Pago confirmado', CANCELLED: 'El intento anterior fue cancelado', REJECTED: 'Pago rechazado', UNCONFIRMED: 'Estamos verificando tu pago' };
   const canCheck = state => !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(state);
   const postingCopy = (a, settled) => settled ? 'Tu factura ya figura pagada en el estado de cuenta.'
-    : a.accreditation_state === 'WAITING' ? 'Acreditación en proceso. Puede tardar entre 1 y 2 días hábiles en reflejarse en tu estado de cuenta. No vuelvas a pagar.'
+    : a.accreditation_state === 'WAITING' ? 'Tu pago puede demorar entre 1 y 2 días hábiles en reflejarse en tu cuenta.'
     : 'No necesitás volver a pagar.';
   // There is no shared operation ID in these two sources. Never infer one
   // from an equal amount, method or date, even if both lists contain one row.
@@ -87,7 +87,7 @@ export function paymentPanel() {
     seenReceipts.add(item.id);
     return true;
   }).map((item, index) => ({
-    date: item.date, index,
+    date: item.date || '', index,
     html: `<div class="commercial-option"><h3>Pago registrado</h3>
       <p>Comprobante ${e(item.id)} · ${money(item.amount)}</p>
       <p class="field-hint">${e(localDateTime(item.date))}</p>
@@ -117,18 +117,18 @@ export function paymentPanel() {
     const archived = ['REJECTED','CANCELLED'].includes(a.state);
     return { date, archived, pending: !settled && !paidElsewhere && canCheck(a.state), index, html: `<div class="commercial-option">
       <h3>${title}</h3><p>Factura ${e(a.idt)} · ${money(a.amount)}</p>
-      <p class="field-hint">Intento SIRO${when ? ' · ' + e(when) : ''}${reference ? ' · Ref. ' + e(reference) : ''}</p>
+      ${a.state === 'CONFIRMED'
+        ? '<p class="field-hint">' + e(when) + '</p>'
+        : `<p class="field-hint">Intento SIRO${when ? ' · ' + e(when) : ''}${reference ? ' · Ref. ' + e(reference) : ''}</p>`}
       <p class="field-hint">${detail}</p>
+      ${a.state === 'CONFIRMED' && reference ? '<details class="field-hint"><summary>Ver detalle</summary>SIRO · Ref. ' + e(reference) + '</details>' : ''}
       ${!settled && !paidElsewhere && canCheck(a.state) ? button('Consultar estado', 'payment-check', { secondary: true, attrs: `data-attempt="${e(a.attempt_id)}"` }) : ''}</div>` };
   });
   const archived = attemptRows.filter(row => row.archived);
   const archive = archived.length ? `<details class="payment-recovery"><summary>Intentos cancelados o rechazados (${archived.length})</summary>${archived.map(row=>row.html).join('')}</details>` : '';
-  // Keep the latest receipt first without burying unresolved attempts behind pages of receipts.
-  const byDate = (a,b) => b.date.localeCompare(a.date) || a.index-b.index;
-  registered.sort(byDate);
-  const recent = attemptRows.filter(row => !row.archived).sort(byDate);
-  const movements = [...registered.slice(0,1), ...recent.filter(row => row.pending),
-    ...registered.slice(1), ...recent.filter(row => !row.pending)];
+  // Keep actionable attempts visible. Order both sources by Argentine day before paging.
+  const movements = [...attemptRows.filter(row => !row.archived), ...registered]
+    .sort((a,b) => Number(!!b.pending) - Number(!!a.pending) || b.date.localeCompare(a.date));
   const pages=Math.max(1,Math.ceil(movements.length/MOVEMENTS_PER_PAGE));
   const page=Math.min(Math.max(0,runtime.movementPage),pages-1);
   const visible=movements.slice(page*MOVEMENTS_PER_PAGE,(page+1)*MOVEMENTS_PER_PAGE).map(row=>row.html).join('');
@@ -143,9 +143,9 @@ export function paymentPanel() {
       button('Reintentar', 'movements-retry', { secondary: true, attrs: loading ? 'disabled' : '' }) + '</div>'
     : loading ? '<p role="status">Consultando movimientos…</p>'
     : reenter ? ''
-    : !runtime.paymentHistoryEnabled ? '<p class="muted">Solo se muestran los intentos de pago de este servicio en SIRO.</p>'
+    : !runtime.paymentHistoryEnabled ? '<p class="muted">Solo se muestran los movimientos de SIRO de este servicio.</p>'
     : !movements.length && !archive ? '<p class="muted">Todavía no hay movimientos para mostrar.</p>' : '');
   const note = registered.length && attemptRows.length
-    ? '<p class="field-hint">Los intentos de SIRO y los comprobantes se muestran por separado. Pueden corresponder al mismo pago.</p>' : '';
+    ? '<p class="field-hint">Un pago de SIRO y su comprobante pueden aparecer por separado.</p>' : '';
   return `<section class="payment-status" aria-label="Movimientos de pago" aria-live="polite"><div class="movement-heading"><h2>Últimos movimientos</h2></div>${message}${note}${visible}${pagination}${archive}</section>`;
 }

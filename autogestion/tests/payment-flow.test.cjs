@@ -17,9 +17,9 @@ const assert=require('node:assert/strict');
  let current=true;updates=0;await resolvePaymentFlow([attempt('PENDING')],{request:async()=>{current=false;return attempt();},isCurrent:()=>current,onUpdate:()=>updates++});assert.equal(updates,0);count++;
  runtime.mode='phantom';runtime.paymentsEnabled=true;runtime.paymentSync='ready';runtime.selectedServiceId='1';runtime.paymentFocus={attemptId:id,serviceId:'1'};runtime.paymentHistoryItems=[];
  runtime.paymentItems=[attempt()];
- assert.match(paymentStatusBanner(),/Pago confirmado/);assert.match(paymentStatusBanner(),/121.*1 y 2 días hábiles/);assert.match(paymentPanel(),/Acreditación en proceso/);
+ assert.match(paymentStatusBanner(),/Pago confirmado/);assert.match(paymentStatusBanner(),/121.*1 y 2 días hábiles/);assert.match(paymentPanel(),/Pago confirmado[\s\S]*1 y 2 días hábiles/);
  assert.match(invoicePayButton({id:'123'}),/disabled/);assert.match(invoiceVisibleStatus({id:'123',status:'Pendiente'}).hint,/Acreditación en proceso/);count++;
- runtime.paymentFocus=null;assert.match(paymentPanel(),/Acreditación en proceso/);count++;
+ runtime.paymentFocus=null;assert.match(paymentPanel(),/Pago confirmado[\s\S]*1 y 2 días hábiles/);count++;
  runtime.paymentItems=[attempt('CONFIRMED',{accreditation_state:'SETTLED'})];runtime.paymentFocus={attemptId:id,serviceId:'1'};
  assert.match(paymentStatusBanner(),/Factura saldada/);assert.equal(invoiceVisibleStatus({id:'123',status:'Pendiente'}).label,'Pagada');count++;
  // Legacy direct posting is not evidence that the current invoice is still settled.

@@ -148,7 +148,7 @@ export function invoiceActions(item) {
   return `<div class="invoice-actions">${action('Ver factura', 'invoice', item.id, 'file-text')}${download}${showPayment ? invoicePayButton(item) : ''}</div>`;
 }
 export function invoiceTable(items, full = false, promotion = '') {
-  if (!items.length) return `<p class="muted">${runtime.warnings.includes('INVOICES_UNAVAILABLE') ? 'Facturas no disponibles en este momento.' : 'No hay facturas para mostrar.'}</p>`;
+  if (!items.length) return `<p class="muted">${runtime.warnings.includes('INVOICES_UNAVAILABLE') ? 'Facturas no disponibles en este momento.' : 'No hay facturas para mostrar.'}</p>${promotion}`;
   // Keep the original array in server order for pagination and latest-invoice downloads.
   const priority = item => ['Pendiente', 'En verificación'].includes(invoiceVisibleStatus(item).label);
   const pending = full ? items.filter(priority) : [];

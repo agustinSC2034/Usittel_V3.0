@@ -26,6 +26,13 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   scenario('lab-debt');r=await u.call('payment-create',{idt:'123'});check('pago rechaza PAGADA',()=>assert.equal(r.status,409));
   scenario('foreign-invoice');r=await u.call('payment-create',{idt:'123'});check('pago rechaza factura ajena reconsultada',()=>assert.equal(r.status,503));
   scenario('invalid-invoice');r=await u.call('payment-create',{idt:'123'});check('pago rechaza estado/importes no confirmados',()=>assert.equal(r.status,409));
+  scenario('balance-error');
+  r=await u.call('payment-create',{idt:'123'},displayed(2000025));
+  check('saldo inaccesible antes de iniciar SIRO',()=>{
+    assert.equal(r.status,503);
+    assert.equal(r.data.error.code,'PAYMENT_START_BALANCE_UNAVAILABLE');
+    assert.equal(r.data.checkout_url,undefined);
+  });
   for (const balance of ['normal','zero','credit']) {
     scenario(balance);
     const blocked=await u.call('payment-create',{idt:'123'},displayed(2000025));

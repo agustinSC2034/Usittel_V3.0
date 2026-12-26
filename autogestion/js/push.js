@@ -61,7 +61,14 @@ export function renderPush() {
   panel.hidden = !enabled;
   if (!enabled) return;
   const action = panel.querySelector('button');
-  action.disabled = busy || !supported();
+  const blocked = supported() && Notification.permission === 'denied';
+  action.hidden = blocked;
+  action.disabled = busy || !supported() || blocked;
+  if (blocked) {
+    panel.querySelector('[role="status"]').textContent =
+      'Para recibir avisos, permití las notificaciones en los ajustes de este sitio en tu navegador.';
+    return;
+  }
   if (!checked && supported()) {
     action.textContent = busy ? 'Consultando…' : 'Reintentar';
     panel.querySelector('[role="status"]').textContent = message || 'Consultando notificaciones…';

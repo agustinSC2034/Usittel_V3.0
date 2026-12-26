@@ -88,7 +88,7 @@
 .speed-metrics-live strong { font-size:22px; font-variant-numeric:tabular-nums; margin-top:4px; }
 .speed-metrics-live small { color:var(--muted); }
 .speed-controls { display:flex; gap:14px; justify-content:center; }
-.speed-controls [hidden] { display:none; }
+.speed-controls [hidden], #push-settings button[hidden] { display:none; }
 .speed-guidance ol { padding-left:20px; margin:16px 0; }
 .speed-guidance li { padding-left:5px; margin:0 0 16px; font-size:14px; color:var(--muted); }
 .speed-guidance strong { color:var(--ink); }
@@ -227,6 +227,9 @@
   .payment-status .commercial-option:last-of-type { border-bottom:0; }
   .payment-receipt-action { margin-top:8px; }
   .movement-pagination { display:flex; align-items:center; justify-content:space-between; gap:18px; margin-top:20px; padding-top:12px; border-top:1px solid var(--line); }
+  @media (max-width:760px) {
+    .movement-pagination { padding-bottom:80px; }
+  }
   .movement-pagination span { color:var(--muted); font-size:13px; white-space:nowrap; }
   .billing-note { color:var(--muted); font-size:13px; display:flex; gap:8px; align-items:center; margin-top:26px; }
   .two-columns { display:grid; grid-template-columns:1fr 1fr; gap:56px; }

@@ -93,7 +93,8 @@ test('igual monto y medio no identifican un comprobante y no ocultan el intento'
   assert.match(html,/Comprobante 789/); assert.match(html,/Factura 123/);
   assert.match(html,/data-payment-id="789"/);
   assert.equal((html.match(/class="commercial-option"/g)||[]).length,2);
-  assert.match(html,/Intento SIRO · 25\/12\/2026.*22:15 · Ref\. a{10}/);
+  assert.doesNotMatch(html,/Intento SIRO/);
+  assert.match(html,/25\/12\/2026.*22:15[\s\S]*<summary>Ver detalle<\/summary>SIRO · Ref\. a{10}/);
   assert.match(html,/18\/06\/2026/);
   assert.equal(localDateTime('invalid'),'');
 });
@@ -234,12 +235,20 @@ test('saldo a favor o deuda parcial no invitan a pagar el total', () => {
   }
 });
 
-test('movimientos prioriza comprobantes y agrupa cancelaciones por referencia', () => {
+test('movimientos ordena por fecha y agrupa cancelaciones por referencia', () => {
   runtime.paymentHistoryItems = [{id:'1',amount:2200,date:'2026-01-01'}];
   const cancelled = {...attempt, state:'CANCELLED'};
   runtime.paymentItems = [cancelled,cancelled,{...attempt,attempt_id:'b'.repeat(32)}];
   const panel = paymentPanel();
-  assert.match(panel, /Comprobante 1[\s\S]*Ref\. b{10}[\s\S]*<details[\s\S]*rechazados \(1\)[\s\S]*Ref\. a{10}/);
+  assert.match(panel, /Ref\. b{10}[\s\S]*Comprobante 1[\s\S]*<details[\s\S]*rechazados \(1\)[\s\S]*Ref\. a{10}/);
+});
+
+test('confirmado reciente queda visible antes de paginar recibos anteriores', () => {
+  runtime.paymentHistoryItems = Array.from({length:16},(_,i)=>({id:String(i+1),amount:2200,date:'2026-12-12'}));
+  runtime.paymentItems = [attempt];
+  const html = paymentPanel();
+  assert.match(html,/Pago confirmado[\s\S]*Comprobante 1/);
+  assert.doesNotMatch(html,/Comprobante 10/);
 });
 
 test('saldo cero o insuficiente no ofrece crear, retomar ni recuperar el enlace', () => {
@@ -301,7 +310,7 @@ test('factura pagada o acreditación incierta no se anuncia en proceso', () => {
   for(const a of [attempt,{...attempt,accreditation_state:'UNKNOWN'}]){
     runtime.paymentItems=[a];
     assert.match(paymentPanel(),/Factura saldada/);
-    assert.doesNotMatch(paymentPanel()+billing(),/Acreditación en proceso|puede tardar en reflejar/);
+    assert.doesNotMatch(paymentPanel()+billing(),/Acreditación en proceso|puede demorar entre 1 y 2 días hábiles|puede tardar en reflejar/);
   }
 });
 

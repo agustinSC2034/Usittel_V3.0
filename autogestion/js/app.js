@@ -28,6 +28,7 @@ let resumeBilling = location.hash === '#/facturas';
 let authenticated = false;
 let paymentBusy = false;
 let openingCheckout = false;
+let checkoutNavigation = 0;
 let dialogIntent = 0;
 let needsBootstrap = false;
 runtime.returnedIds = readReturns();
@@ -150,6 +151,7 @@ function render() {
   if (location.hash !== `#/${route}`) history.replaceState(null, '', `#/${route}`);
   const changed = activeRoute !== route;
   if (changed) {
+    ++checkoutNavigation;
     ++dialogIntent;
     cancelPendingChat();
     if (route === 'facturas' && runtime.billingView === 'movements') runtime.movementPage = 0;
@@ -157,7 +159,7 @@ function render() {
   activeRoute = route;
   if (changed && route === 'facturas' && runtime.paymentFocus?.fromReturn) schedulePaymentCheck();
   const otherWarnings = runtime.warnings.some(code => code !== 'ACCOUNT_RECONCILIATION' &&
-    !(code === 'BALANCE_UNAVAILABLE' && runtime.balanceRetrying));
+    code !== 'BALANCE_UNAVAILABLE');
   const notice = otherWarnings ? '<p class="demo-notice" role="status">Parte de la información no está disponible o requiere revisión.</p>' : '';
   if (route === 'facturas' && runtime.returnAttempt && history.state?.paymentReturn !== runtime.returnAttempt) {
     history.replaceState({ ...history.state, paymentReturn: runtime.returnAttempt }, '');
@@ -332,7 +334,12 @@ async function submitWifi(form,data) {
     const response=await request('wifi-change',{requestId:form.dataset.requestId,ssid:values.ssid,ssid5:values.ssid5||'',password:values['wifi-new-password'],confirmed:true});
     if(generation!==dataGeneration||!authenticated)return;
     if(response.assistance) rememberRequest(response.assistance);
-    if(!form.isConnected)return;
+    if (!form.isConnected || !dialog.open) {
+      toast(response.state === 'APPLIED'
+        ? 'Wi-Fi actualizado. Volvé a conectar tus dispositivos.'
+        : 'Verificá si tu red Wi-Fi cambió antes de volver a intentarlo.');
+      return;
+    }
     form.reset();
     for(const preview of form.querySelectorAll('.wifi-ssid-preview')) {preview.textContent='';preview.hidden=true;}
     result.innerHTML=response.state==='APPLIED'
@@ -346,10 +353,14 @@ async function submitWifi(form,data) {
     }
     finish();
   } catch(error) {
-    if(generation!==dataGeneration||!form.isConnected)return;
+    if(generation!==dataGeneration || !authenticated)return;
     // Only a documented pre-write rejection can be shown as an error here.
     // A transport/server failure after submission has an uncertain outcome.
     const rejectedBeforeWrite=['WIFI_INPUT','WIFI_UNAVAILABLE','WIFI_EXPIRED','WIFI_RATE_LIMIT','CSRF','SERVICE_CHANGED'].includes(error.code);
+    if (!form.isConnected || !dialog.open) {
+      toast(rejectedBeforeWrite ? 'No se aplicó el cambio de Wi-Fi.' : 'Verificá si tu red Wi-Fi cambió antes de volver a intentarlo.');
+      return;
+    }
     result.innerHTML=error.code==='WIFI_INPUT'
       ? operationAlert('error','Revisá los datos de Wi-Fi.',error.message)
       : rejectedBeforeWrite
@@ -509,6 +520,7 @@ document.addEventListener('click', async event => {
       cancelPendingChat();
       if (target.dataset.view === 'movements') runtime.movementPage = 0;
     }
+    if (runtime.billingView !== target.dataset.view) ++checkoutNavigation;
     runtime.billingView = target.dataset.view;
     render();
     if (runtime.billingView === 'movements') void loadPaymentHistory();
@@ -545,6 +557,10 @@ document.addEventListener('click', async event => {
         await refreshPayments({ targetAttemptId: target.dataset.attempt });
         return;
       }
+      const navigation = checkoutNavigation;
+      const originHash = location.hash;
+      const fromDetail = dialog.open;
+      const originIntent = dialogIntent;
       const displayed = Number(target.dataset.cents);
       const result = action === 'pay'
         ? await request('payment-create', { idt: target.dataset.id }, displayed)
@@ -557,6 +573,11 @@ document.addEventListener('click', async event => {
       }
       const { checkout_url, ...attempt } = result;
       runtime.paymentItems = [attempt, ...runtime.paymentItems.filter(item => item.attempt_id !== attempt.attempt_id)];
+      if (navigation !== checkoutNavigation || originHash !== location.hash ||
+          (fromDetail && (!dialog.open || originIntent !== dialogIntent)) || (!fromDetail && dialog.open)) {
+        schedulePaymentCheck();
+        return;
+      }
       runtime.paymentFocus = { attemptId: attempt.attempt_id, serviceId: String(runtime.selectedServiceId), fromReturn: true };
       if (checkout_url && attempt.can_resume === true && !invoiceAlreadyPaid(attempt) && ['PENDING', 'UNCONFIRMED'].includes(attempt.state)) {
         if (!/^https:\/\/siropagos\.bancoroela\.com\.ar\/Home\/Pago\/[a-f0-9]{64}$/.test(checkout_url)) throw new Error('No pudimos validar el portal de pagos.');
@@ -571,7 +592,9 @@ document.addEventListener('click', async event => {
       schedulePaymentCheck();
     } catch (error) { if (generation === dataGeneration) {
       if (['PAYMENT_NOT_UNPAID', 'PAYMENT_INVOICE_CHANGED', 'INVOICE_HISTORY_CHANGED', 'INVOICE_NOT_FOUND', 'PAYMENT_BALANCE'].includes(error.code)) await loadOverview();
-      else if (!isSessionError(error) && (!error.code || error.status >= 500)) {
+      else if (error.code === 'PAYMENT_START_BALANCE_UNAVAILABLE') {
+        error.message = 'No pudimos iniciar el pago. Probá de nuevo en unos minutos.';
+      } else if (!isSessionError(error) && (!error.code || error.status >= 500)) {
         error.message = 'No pudimos verificar el pago. Revisá Movimientos antes de volver a pagar.';
         void refreshPayments();
       }

@@ -1,4 +1,4 @@
-import { connectivityLabel, runtime } from './data.js';
+import { connectivityLabel, credit, money, runtime } from './data.js';
 import { invoiceVisibleStatus } from './components.js';
 
 // Use the same selected-service connection result as Mi servicio. A suspended
@@ -34,9 +34,13 @@ export function homeAccount(invoices, debt, warnings, endReached) {
     if (runtime.paymentsEnabled && ['loading', 'idle'].includes(runtime.paymentSync))
       return { tone: 'info', text: 'Consultando pagos…' };
   }
+  if (credit > 0 && debt === 0) return { tone: 'success', text: money(credit) + ' a favor' };
+  if (debt === 0 && warnings.includes('ACCOUNT_RECONCILIATION')) return { tone: 'info', text: 'No tenés deuda.' };
   if (warnings.includes('INVOICES_UNAVAILABLE') || warnings.includes('ACCOUNT_RECONCILIATION'))
     return { tone: 'warning', text: 'No pudimos confirmar el estado de tu cuenta.' };
   const summary = invoiceSummary(invoices, endReached);
+  if (runtime.mode === 'phantom' && debt > 0 && !summary.confirmed && !summary.checking)
+    return { tone: 'warning', text: money(debt) + ' pendientes' };
   if (summary.text) return { tone: summary.pending ? 'warning' : 'info', text: summary.text };
   if (Number.isFinite(debt) && debt > 0) return { tone: 'warning', text: 'Hay un saldo pendiente. Revisá tus facturas.' };
   if (debt === 0) return { tone: 'success', text: 'Estás al día.' };

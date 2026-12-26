@@ -578,7 +578,10 @@
 .account-details > div:last-child { border-bottom:0; }
 .account-details dt { flex:0 0 42%; }
 .account-details dd { margin:0; text-align:right; font-weight:600; }
-.account-actions { display:grid; gap:20px; }
+.account-actions { display:grid; align-content:start; gap:20px; }
+.account-shortcuts { display:grid; gap:12px; }
+.home-account .button { flex-shrink:0; }
+.home-actions > div:has(> :nth-child(3):last-child) { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .account-help { background:var(--sage); }
 .account-help p { color:var(--muted); font-size:14px; }
 .account-help .button { margin-top:18px; }
@@ -591,7 +594,8 @@
 @media(max-width:900px) {
   .home-hero { align-items:stretch; flex-direction:column; }
   .home-hero-actions { justify-content:flex-start; flex-wrap:wrap; }
-  .home-actions > div { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .home-actions > div, .home-actions > div:has(> :nth-child(3):last-child) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .home-actions > div > :nth-child(3):last-child { grid-column:1/-1; }
   .account-layout { grid-template-columns:1fr; }
 }
 @media(max-width:600px) {
@@ -615,7 +619,7 @@
   .account-details dd { text-align:left; margin-top:4px; }
   .account-help .button { width:100%; }
 }
-@media(max-width:380px) { .home-actions > div { grid-template-columns:1fr; } }
+@media(max-width:380px) { .home-actions > div, .home-actions > div:has(> :nth-child(3):last-child) { grid-template-columns:1fr; } }
 @media(prefers-reduced-motion:reduce) { .faq-item summary .icon { transition:none; } }
 
 .billing-breakdown { font-size:15px; font-weight:600; margin-top:8px; }
@@ -623,6 +627,13 @@
 .payment-status [role="alert"] { margin:12px 0; color:#714b0d; }
 .payment-status .button { margin-top:10px; }
 .payment-status .field-hint { line-height:1.5; }
+.payment-recovery { margin:16px 0; color:var(--muted); font-size:14px; }
+.payment-recovery summary { cursor:pointer; color:var(--green); font-weight:600; padding:10px 0; }
+.payment-recovery .button { margin-top:10px; }
+@media(max-width:900px) {
+  /* Inicio already has a support shortcut. Keep the floating close control when chat is open. */
+  #app:has(.home-actions) ~ .portal-chat-toggle:not(.is-open) { display:none; }
+}
 @media(max-width:480px) {
   .billing-help .button { width:100%; }
   .billing-help { justify-content:space-around; }

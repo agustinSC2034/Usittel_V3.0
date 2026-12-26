@@ -204,6 +204,44 @@ test('pago directo en un toque con importe en centavos como condición, jamás c
   assert.equal(fetch.mock.callCount(),2);
 });
 
+test('Inicio solo ofrece pagar la única factura por la deuda exacta y sin conflictos', () => {
+  const ready = {...invoice,period:'Diciembre',downloadAvailable:true};
+  setupInvoices([ready]);
+  assert.match(home(), /data-action="pay"[^>]*data-id="123"[^>]*data-cents="220000"/);
+  assert.match(home(), /Descargar última factura/);
+  assert.equal(home().match(/Necesito ayuda/g).length,1);
+  runtime.endReached = false;
+  assert.doesNotMatch(home(), checkout);
+  setupInvoices([ready, {...invoice,id:'456'}]);
+  assert.doesNotMatch(home(), checkout);
+  setupInvoices([ready]);
+  for (const state of ['PENDING','UNCONFIRMED','CONFIRMED','CREATING']) {
+    runtime.paymentItems = [{...attempt,state,idt:'456'}];
+    assert.doesNotMatch(home(), checkout);
+  }
+  runtime.paymentItems = [];
+  runtime.paymentSync = 'error';
+  assert.doesNotMatch(home(), checkout);
+});
+
+test('saldo a favor o deuda parcial no invitan a pagar el total', () => {
+  for (const debt of [0, 100]) {
+    applyOverview({customer:{},invoices:{items:[invoice],endReached:true,nextOffset:null},
+      account:{debt,credit:debt ? 0 : 150.50},warnings:debt ? [] : ['ACCOUNT_RECONCILIATION']});
+    assert.doesNotMatch(home()+billing(), /billing-note|data-action="pay"|saldo es cero/);
+    assert.match(home(), debt ? /100,00 pendientes/ : /150,50 a favor/);
+    assert.match(billing(), debt ? /Tu deuda es menor/ : /No tenés deuda/);
+  }
+});
+
+test('movimientos prioriza comprobantes y agrupa cancelaciones por referencia', () => {
+  runtime.paymentHistoryItems = [{id:'1',amount:2200,date:'2026-01-01'}];
+  const cancelled = {...attempt, state:'CANCELLED'};
+  runtime.paymentItems = [cancelled,cancelled,{...attempt,attempt_id:'b'.repeat(32)}];
+  const panel = paymentPanel();
+  assert.match(panel, /Comprobante 1[\s\S]*Ref\. b{10}[\s\S]*<details[\s\S]*rechazados \(1\)[\s\S]*Ref\. a{10}/);
+});
+
 test('saldo cero o insuficiente no ofrece crear, retomar ni recuperar el enlace', () => {
   for (const debt of [0, 2199.99]) {
     applyOverview({customer:{},invoices:{items:[invoice],endReached:true,nextOffset:null},account:{debt,credit:0},warnings:[]});

@@ -101,10 +101,10 @@ for (const method of ['account', 'card']) {
     assert.equal(entered.complete, true);
     for (const extra of ['7', 'a']) {
       const result = debitInput(method, value + extra, entered.displayed);
-      assert.equal(result.displayed, value);
-      assert.equal(result.complete, true);
+      assert.equal(result.displayed, extra === '7' ? value + extra : '');
+      assert.equal(result.complete, false);
       assert.equal(result.rejected, true);
-      assert.equal(check(method, result.displayed, sampleIssuers).ok, true);
+      assert.equal(check(method, result.displayed, sampleIssuers).ok, false);
     }
     const partial = value.slice(0, -1);
     assert.equal(debitInput(method, value + '2', partial).complete, false);

@@ -91,11 +91,16 @@ function confirm(type, last) {
     <label class="debit-consent"><input type="checkbox" id="consent">
       <span>${lab ? 'Autorizo esta prueba con datos ficticios y sin cobros.' : 'Autorizo el débito automático de mis próximas facturas de este servicio.' + (kind === 'card' ? ' Confirmo que mi tarjeta es de crédito.' : '')}</span></label>
     ${button(submit, 'submit', true)}
-    ${lab ? '' : '<button type="button" id="edit" class="debit-link">Cambiar medio de pago</button>'}`);
+    ${lab ? '' : `<button type="button" id="edit" class="debit-link">${kind === 'account' ? 'Editar CBU' : 'Editar tarjeta'}</button>
+      ${methods.length > 1 ? '<button type="button" id="switch-method" class="debit-link">Cambiar medio de pago</button>' : ''}`}`);
   const check = panel.querySelector('#consent');
   const submitButton = panel.querySelector('#submit');
   check.onchange = () => { submitButton.disabled = !check.checked; };
-  if (!lab) panel.querySelector('#edit').onclick = () => choose(kind);
+  if (!lab) {
+    panel.querySelector('#edit').onclick = () => choose(kind, number);
+    const change = panel.querySelector('#switch-method');
+    if (change) change.onclick = () => choose(methods.find(item => item !== kind));
+  }
   submitButton.onclick = async () => {
     if (busy || !check.checked || !nonce) return;
     lock(true);
@@ -120,7 +125,7 @@ function confirm(type, last) {
   };
 }
 
-function choose(method) {
+function choose(method, previous = '') {
   number = '';
   const isCard = method === 'card';
   const option = (key, label, symbol) => `<button type="button" data-method="${key}"
@@ -136,24 +141,27 @@ function choose(method) {
   const next = panel.querySelector('#next');
   const feedback = panel.querySelector('#feedback');
   const choices = panel.querySelectorAll('[data-method]');
-  choices.forEach(node => { node.onclick = () => { if (!busy) choose(node.dataset.method); }; });
+  choices.forEach(node => { node.onclick = () => { if (!busy && method !== node.dataset.method) choose(node.dataset.method); }; });
   if (preview) {
     input.readOnly = true;
     input.value = preview[method][isCard && sample === 'cliente5' ? 1 : 0][1];
     next.disabled = false;
+  }
+  if (previous && !preview) {
+    input.value = previous;
+    next.disabled = false;
+    input.focus();
   }
   let lastValid = input.value;
   input.oninput = () => {
     const { displayed, rejected, length, complete } = debitInput(method, input.value, lastValid);
     input.value = lastValid = displayed;
     next.disabled = !complete;
-    feedback.textContent = !rejected ? '' : complete
-      ? 'Conservamos el número anterior. Revisalo antes de continuar.'
-      : `Ingresá solo los ${length} dígitos.`;
+    feedback.textContent = rejected ? `Ingresá solo los ${length} dígitos.` : '';
   };
   input.onkeydown = event => { if (event.key === 'Enter') next.click(); };
   next.onclick = async () => {
-    if (busy) return;
+    if (busy || next.disabled) return;
     const digits = input.value.replace(/[ -]/g, '');
     const shape = validateDebit(method, input.value);
     if (!shape.ok && shape.code !== 'UNKNOWN') { feedback.textContent = shape.message; input.focus(); return; }

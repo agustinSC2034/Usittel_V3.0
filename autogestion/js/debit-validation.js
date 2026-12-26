@@ -3,14 +3,16 @@ const fail = (code, message) => ({ ok: false, code, message });
 const digit = (part, weights) =>
   (10 - [...part].reduce((sum, value, i) => sum + Number(value) * Number(weights[i]), 0) % 10) % 10;
 
-// A rejected keystroke leaves the displayed number and its length in sync.
+// Never fall back to a complete previous instrument after a rejected replacement.
 // This is input formatting only. validateDebit still checks it before consent.
 export function debitInput(method, value, previous) {
   const length = method === 'card' ? 16 : 22;
   const digits = value.replace(/[ -]/g, '');
-  const rejected = !/^[0-9]*$/.test(digits) || digits.length > length;
-  const displayed = rejected ? previous : digits;
-  return { displayed, rejected, length, complete: displayed.length === length };
+  const numeric = /^[0-9]*$/.test(digits);
+  const rejected = !numeric || digits.length > length;
+  // Keep an extra digit visible so a single backspace can fix a typo.
+  const displayed = numeric ? digits : (previous.length >= length ? '' : previous);
+  return { displayed, rejected, length, complete: !rejected && displayed.length === length };
 }
 
 export function validateDebit(method, input, issuers = {}) {

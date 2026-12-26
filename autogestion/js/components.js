@@ -49,6 +49,11 @@ export function invoiceVisibleStatus(item) {
   if (!attempt && item.status === 'Pendiente' && (runtime.returnAttempt || runtime.paymentError)) {
     return { label: item.status, hint: 'Si ya pagaste, verificá el estado antes de volver a pagar.' };
   }
+  if (!attempt && item.status === 'Pendiente' && Number.isFinite(debt) && debt < item.amount) {
+    return { label: item.status, hint: debt === 0
+      ? 'No tenés deuda. No hace falta pagar esta factura.'
+      : 'Tu deuda es menor al total de esta factura. Para pagar solo el saldo, consultá con Soporte.' };
+  }
   if (item.status === 'Pagada' || !attempt) return { label: item.status, hint: '' };
   if (attempt.accreditation_state === 'SETTLED') return { label: 'Pagada', hint: '' };
   return { label: 'Pago confirmado', hint: attempt.accreditation_state === 'WAITING'
@@ -88,7 +93,15 @@ export function invoicePaymentAction(item) {
     if (runtime.paymentSync === 'loading' || runtime.billingRefreshing) return { label: 'Consultando pagos…', busy: true };
     return { label: 'Consultar estado', action: 'billing-refresh' };
   }
-  if (!balanceCovers(item.amount)) return { label: 'Consultar estado', action: 'billing-refresh' };
+  if (!balanceCovers(item.amount)) {
+    if (active && ['CREATING','PENDING','UNCONFIRMED'].includes(active.state)) {
+      return { label: 'Consultar estado', action: 'payment-check', attempt: active.attempt_id };
+    }
+    if (Number.isFinite(debt) && debt < item.amount) {
+      return debt > 0 ? { label: 'Consultar con Soporte', action: 'chat' } : {};
+    }
+    return { label: 'Consultar estado', action: 'billing-refresh' };
+  }
   if (!active) return { label: 'Pagar', action: 'pay' };
   const returned = returnedPayment(item);
   if (returned && runtime.paymentFocus?.attemptId === returned.attempt_id && runtime.paymentFocus.checking) return { label: 'Verificando pago…', busy: true };
@@ -104,6 +117,7 @@ export function invoicePayButton(item, attrs = '') {
   // The row and the dialog already show the confirmation in their status field.
   if (confirmedAttempt(item) && item.status === 'Pendiente') return '';
   const { label, action, attempt, busy } = invoicePaymentAction(item);
+  if (!label) return '';
   const controls = [
     'data-id="' + escapeHTML(item.id) + '"',
     ['pay', 'payment-resume'].includes(action) ? 'data-cents="' + cents(item.amount) + '"' : '',
@@ -111,7 +125,7 @@ export function invoicePayButton(item, attrs = '') {
     attrs, action ? '' : 'disabled', busy ? 'aria-busy="true"' : '',
   ].filter(Boolean);
   return button(label, action, {
-    secondary: action === 'billing-refresh' || action === 'payment-check',
+    secondary: ['billing-refresh', 'payment-check', 'chat'].includes(action),
     iconName: ['pay', 'payment-resume'].includes(action) ? 'external-link' : '',
     attrs: controls.join(' '),
   });

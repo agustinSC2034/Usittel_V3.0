@@ -3,7 +3,7 @@ import { openDebit } from './debit.js';
 import { request, invoicePdf, paymentReceiptPdf } from './api.js';
 import { customer, invoices, ticket, money, cents, runtime, initialize, clearData, applyOverview, appendInvoices, planLabel, addressLabel } from './data.js';
 import { shell, contractLabel, routes, status, icon, button, input, invoicePayButton, invoiceVisibleStatus, invoiceActionsAllowed, invoiceAlreadyPaid, operationAlert, escapeHTML as e } from './components.js';
-import { login, home, billing, service, support, account } from './views.js';
+import { login, home, directInvoice, billing, service, support, account } from './views.js';
 import { downloadDocument } from './documents.js';
 import { configureCentralChatIdentity, resetCentralChatIdentity, openCentralChat, closeCentralChat } from './central-chat.js?v=20261105-mi-chat-profile';
 import { WIFI_SSID_PREFIX, validateWifiSsid, validateWifiPassword } from './wifi-input.js';
@@ -21,7 +21,7 @@ const pushRoute = entryUrl.searchParams.get('notificacion');
 let notificationRoute = ['inicio', 'facturas', 'servicio', 'cuenta'].includes(pushRoute) ? pushRoute : null;
 if (entryUrl.searchParams.has('notificacion')) {
   entryUrl.searchParams.delete('notificacion');
-  history.replaceState(null, '', entryUrl);
+  history.replaceState(history.state, '', entryUrl);
 }
 let resumeBilling = location.hash === '#/facturas';
 let authenticated = false;
@@ -56,6 +56,27 @@ function applyServices(data) {
   runtime.servicesUnavailable = data.servicesUnavailable === true;
 }
 let dataGeneration = 0;
+let wifiPreparation = null;
+const readDelays = new Map();
+function readKey(action) {
+  return action === 'connection-refresh' ? action + ':' + runtime.selectedServiceId : action;
+}
+function delayRead(action, ms) {
+  const key = readKey(action);
+  clearTimeout(readDelays.get(key));
+  readDelays.set(key, setTimeout(() => {
+    readDelays.delete(key);
+    if (key !== readKey(action) || (action === 'connection-refresh' ? runtime.connectionRefreshing : runtime.requestRefreshing)) return;
+    app.querySelectorAll('[data-action="' + action + '"]').forEach(control => { control.disabled = false; });
+  }, ms));
+}
+function applyReadDelays() {
+  for (const action of ['connection-refresh','request-refresh']) {
+    if (readDelays.has(readKey(action))) {
+      app.querySelectorAll('[data-action="' + action + '"]').forEach(control => { control.disabled = true; });
+    }
+  }
+}
 
 let speedTimer;
 
@@ -129,15 +150,15 @@ function render() {
   if (changed) ++dialogIntent;
   activeRoute = route;
   if (changed && route === 'facturas' && runtime.paymentFocus?.fromReturn) schedulePaymentCheck();
-  const notice = runtime.warnings.length === 1 && runtime.warnings[0] === 'ACCOUNT_RECONCILIATION'
-    ? '<p class="demo-notice" role="status">Tu saldo es cero. Si ya pagaste, no vuelvas a pagar.</p>'
-    : runtime.warnings.length ? '<p class="demo-notice" role="status">Parte de la información no está disponible o requiere revisión. El saldo de cuenta y el estado de cada factura pueden diferir.</p>' : '';
+  const otherWarnings = runtime.warnings.some(code => code !== 'ACCOUNT_RECONCILIATION');
+  const notice = otherWarnings ? '<p class="demo-notice" role="status">Parte de la información no está disponible o requiere revisión.</p>' : '';
   if (route === 'facturas' && runtime.returnAttempt && history.state?.paymentReturn !== runtime.returnAttempt) {
     history.replaceState({ ...history.state, paymentReturn: runtime.returnAttempt }, '');
   }
   const content = runtime.loading ? '<h1 tabindex="-1">Cargando tu información…</h1><p role="status">Un momento, por favor.</p>' : runtime.error ? `<h1 tabindex="-1">Información no disponible</h1><p role="alert">${e(runtime.error)}</p><div class="dialog-actions">${button('Volver a intentar', 'retry')}${button('Cerrar sesión', 'logout', { secondary: true })}</div>` : notice + views[route]?.();
   app.innerHTML = route === 'login' ? login() : shell(route, content);
   renderPush();
+  applyReadDelays();
   if (runtime.mode === 'phantom') {
     app.querySelectorAll('[data-action]').forEach(control => {
       if (unavailable.includes(control.dataset.action)) { control.disabled = true; control.title = 'Todavía no disponible en esta etapa'; }
@@ -189,12 +210,13 @@ function invoiceDialog(item, receipt = false) {
   openDialog(receipt ? 'Comprobante de pago' : 'Detalle de factura', `<p class="demo-caption">Documento de ejemplo · Sin validez fiscal</p><div class="document-summary"><h3>${item.period}</h3><p class="amount">${money(item.amount)}</p>${status(item.status)}</div><dl class="dialog-details"><div><dt>Servicio</dt><dd>${e(planLabel(customer.plan))}</dd></div><div><dt>Domicilio</dt><dd>${e(addressLabel(customer.address))}</dd></div><div><dt>Vencimiento</dt><dd>${item.due}</dd></div>${receipt ? `<div><dt>Fecha de pago de ejemplo</dt><dd>${item.paidAt}</dd></div>` : '<div><dt>Concepto</dt><dd>Abono mensual</dd></div>'}</dl><div class="dialog-actions">${!receipt && item.status !== 'Pagada' ? button('Pagar', 'pay', { iconName: 'external-link', attrs: `data-id="${item.id}"` }) : ''}${button(receipt ? 'Descargar comprobante' : 'Descargar factura', receipt ? 'download-receipt' : 'download-invoice', { secondary: !receipt && item.status !== 'Pagada', iconName: 'download', attrs: `data-id="${item.id}"` })}</div>`);
 }
 function wifiForm(requestId,dualBand) {
-  const field=(label,name,type='text')=>`${input(label,name,{type,autocomplete:type==='password'?'new-password':'off',extra:`autocapitalize="off" spellcheck="false" aria-describedby="${name}-error${name.startsWith('ssid')?` ${name}-preview`:''}"`})}<p class="wifi-field-error" id="${name}-error" role="alert" hidden></p>${name.startsWith('ssid')?`<p class="wifi-ssid-preview field-hint" id="${name}-preview" hidden></p>`:''}`;
+  const field=(label,name,type)=>`${input(label,name,{type,autocomplete:'new-password',extra:`autocapitalize="off" spellcheck="false" aria-describedby="wifi-password-rules ${name}-error"`})}<p class="wifi-field-error" id="${name}-error" role="alert" hidden></p>`;
   const ssidField=(label,name)=>`<div class="field"><label for="${name}">${label}</label><div class="wifi-ssid-input"><span id="${name}-prefix">${WIFI_SSID_PREFIX}</span><input id="${name}" name="${name}" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="${name}-prefix ${name}-error ${name}-preview"></div></div><p class="wifi-field-error" id="${name}-error" role="alert" hidden></p><p class="wifi-ssid-preview field-hint" id="${name}-preview" hidden></p>`;
   return `<form id="wifi-live-form" novalidate data-request-id="${e(requestId)}" data-generation="${dataGeneration}">
     <p class="field-hint">Ingresá los nuevos datos de tu red.</p>
     ${ssidField('Nombre de red 2,4 GHz','ssid')}
     ${dualBand?ssidField('Nombre de red 5 GHz','ssid5'):''}
+    <p id="wifi-password-rules" class="field-hint">Usá entre 8 y 20 caracteres, sin espacios ni tildes.</p>
     ${field('Nueva contraseña','wifi-new-password','password')}
     ${field('Repetí la contraseña','wifi-repeat','password')}
     <label class="wifi-confirm"><input type="checkbox" name="confirmed" required> Entiendo que mis dispositivos se desconectarán y tendré que volver a conectarlos.</label>
@@ -202,7 +224,11 @@ function wifiForm(requestId,dualBand) {
     ${button('Guardar cambios','',{type:'submit'})}</form>`;
 }
 function wifiFieldResult(form,name) {
-  const value=form.elements[name].value;
+  const field = form.elements[name];
+  if (name.startsWith('ssid') && field.value.startsWith(WIFI_SSID_PREFIX)) {
+    field.value = field.value.slice(WIFI_SSID_PREFIX.length);
+  }
+  const value=field.value;
   const validation=name.startsWith('ssid')?validateWifiSsid(WIFI_SSID_PREFIX+value):validateWifiPassword(value);
   const error=name==='wifi-repeat' && !validation.error && value!==form.elements['wifi-new-password'].value
     ? 'Las contraseñas de Wi-Fi no coinciden.' : validation.error;
@@ -220,6 +246,7 @@ function wifiFieldResult(form,name) {
 function paintTracking() {
   const host = document.getElementById('request-tracking');
   if (host) host.innerHTML = requestTracking();
+  applyReadDelays();
 }
 function rememberRequest(item) {
   runtime.serviceRequests = [item, ...runtime.serviceRequests.filter(r => r.id !== item.id)];
@@ -228,7 +255,8 @@ function rememberRequest(item) {
 }
 async function refreshRequest(id) {
   if (runtime.mode !== 'phantom' || !authenticated || runtime.requestRefreshing) return;
-  if (id && !runtime.serviceRequests.some(r => r.id === id)) return;
+  if (id && (!runtime.serviceRequests.some(r => r.id === id) || readDelays.has('request-refresh'))) return;
+  if (id) delayRead('request-refresh', 5000);
   const generation = dataGeneration;
   runtime.requestRefreshing = id || 'list';
   runtime.requestError = '';
@@ -285,6 +313,7 @@ async function submitWifi(form,data) {
     result.tabIndex = -1;
     result.focus();
   };
+  wifiPreparation = null;
   result.innerHTML=operationAlert('info','Aplicando cambios…');
   try {
     const response=await request('wifi-change',{requestId:form.dataset.requestId,ssid:values.ssid,ssid5:values.ssid5||'',password:values['wifi-new-password'],confirmed:true});
@@ -327,6 +356,11 @@ async function submitWifi(form,data) {
   }
 }
 document.addEventListener('click', async event => {
+  if (event.target.closest('a[href="#/facturas"]') && !event.defaultPrevented &&
+      !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) {
+    runtime.billingView = 'invoices';
+    if (location.hash === '#/facturas') render();
+  }
   if (event.target.closest('.skip-link')) {
     event.preventDefault();
     const main = document.querySelector('#main');
@@ -357,11 +391,12 @@ document.addEventListener('click', async event => {
   }
   const item = getInvoice(target.dataset.id);
   if (action === 'connection-refresh') {
-    if(runtime.connectionRefreshing)return;
+    if(runtime.connectionRefreshing || readDelays.has(readKey(action)))return;
     if(runtime.mode!=='phantom')return toast('Vista de demostración: no consulta un equipo real.');
+    delayRead(action, 10000);
     const generation=dataGeneration;runtime.connectionRefreshing=true;runtime.connectionError='';render();
     try { const result=await request('service-connection',{});if(generation===dataGeneration&&authenticated)runtime.connectionDetails=result; }
-    catch(error) {if(generation===dataGeneration){runtime.connectionError='No pudimos actualizar el estado. El dato anterior puede estar desactualizado.';await handleError(error);}}
+    catch(error) {if(generation===dataGeneration && error.code!=='SERVICE_RATE_LIMIT'){runtime.connectionError='No pudimos actualizar el estado. El dato anterior puede estar desactualizado.';await handleError(error);}}
     finally {
       if(generation===dataGeneration) {
         runtime.connectionRefreshing=false;
@@ -375,7 +410,11 @@ document.addEventListener('click', async event => {
     if(runtime.mode!=='phantom')return toast('La configuración real requiere iniciar sesión en tu cuenta.');
     target.disabled=true;const current=beginDialogRequest();
     try {
-      const preparation=await request('wifi-prepare',{});
+      // Reopening an unsubmitted form within the server's read interval needs no second call.
+      if (wifiPreparation?.generation !== dataGeneration || wifiPreparation.until <= Date.now()) {
+        wifiPreparation = { generation: dataGeneration, until: Date.now() + 10000, promise: request('wifi-prepare', {}) };
+      }
+      const preparation = await wifiPreparation.promise;
       if(!current())return;
       openDialog('Configurar Wi-Fi',wifiForm(preparation.requestId,preparation.dualBand===true));
     } catch(error) {
@@ -415,13 +454,18 @@ document.addEventListener('click', async event => {
     return;
   }
   if (runtime.mode === 'phantom' && unavailable.includes(action)) return toast('Esta función todavía no está disponible.');
-  if (action === 'payment-invoices') { location.hash = '/facturas'; return; }
+  if (action === 'payment-invoices') {
+    runtime.billingView = 'invoices';
+    if (activeRoute === 'facturas') render();
+    else location.hash = '/facturas';
+    return;
+  }
   if (action === 'movements-retry') {
     if (runtime.paymentError) await refreshPayments();
     else await loadPaymentHistory();
     return;
   }
-  if (action === 'billing-refresh') return updateBilling();
+  if (action === 'billing-refresh') return updateBilling(true);
   if (action === 'billing-tab') {
     if (!['invoices', 'movements'].includes(target.dataset.view)) return;
     runtime.billingView = target.dataset.view;
@@ -437,7 +481,7 @@ document.addEventListener('click', async event => {
       const allowed = action === 'payment-resume' && target.dataset.recovery === 'true'
         ? canReopenReturned(attempt)
         : invoiceActionsAllowed(item, action, target.dataset.attempt);
-      if (!allowed) {
+      if (!allowed || (target.dataset.homePay && directInvoice()?.id !== target.dataset.id)) {
         paintBilling();
         return toast('El estado de pago cambió. Revisá la factura antes de continuar.');
       }
@@ -450,8 +494,12 @@ document.addEventListener('click', async event => {
     target.textContent = action === 'pay' ? 'Preparando pago...' : 'Consultando...';
     try {
       if (action === 'payment-check') {
-        if (!runtime.paymentFocus?.fromReturn && runtime.paymentFocus?.attemptId !== target.dataset.attempt) {
-          runtime.paymentFocus = { attemptId: target.dataset.attempt, serviceId: String(runtime.selectedServiceId) };
+        const attemptId = target.dataset.attempt;
+        if (!runtime.paymentItems.some(a => a.attempt_id === attemptId)) return;
+        if (runtime.paymentFocus?.attemptId !== attemptId) {
+          const fromReturn = runtime.returnedIds.has(attemptId);
+          runtime.paymentFocus = { attemptId, serviceId: String(runtime.selectedServiceId), fromReturn };
+          if (fromReturn && activeRoute === 'facturas') history.replaceState({ ...history.state, paymentReturn: attemptId }, '');
         }
         await refreshPayments({ targetAttemptId: target.dataset.attempt });
         return;
@@ -508,7 +556,7 @@ document.addEventListener('click', async event => {
     return loadOverview();
   }
   if (action === 'more-invoices') {
-    if (runtime.invoicesLoading || runtime.nextOffset === null) return;
+    if (runtime.invoicesLoading || runtime.billingRefreshing || runtime.nextOffset === null) return;
     const generation = dataGeneration; const offset = runtime.nextOffset;
     runtime.invoicesLoading = true; render();
     try { const page = await request(`invoices?offset=${offset}`); if (generation === dataGeneration && authenticated) appendInvoices(page); }
@@ -634,9 +682,21 @@ document.addEventListener('click', async event => {
 document.addEventListener('input', event => {
   const form=event.target.closest('form');
   if(form?.id!=='wifi-live-form' || !['ssid','ssid5','wifi-new-password','wifi-repeat'].includes(event.target.name)) return;
-  wifiFieldResult(form,event.target.name);
-  if(event.target.name==='wifi-new-password' && form.elements['wifi-repeat'].value) wifiFieldResult(form,'wifi-repeat');
+  const name = event.target.name;
+  if (name.startsWith('ssid')) wifiFieldResult(form,name);
+  else {
+    for (const key of name === 'wifi-repeat' ? [name] : [name,'wifi-repeat']) {
+      form.elements[key].removeAttribute('aria-invalid');
+      form.querySelector('#' + key + '-error').hidden = true;
+    }
+  }
   form.querySelector('#wifi-result').textContent='';
+});
+document.addEventListener('focusout', event => {
+  const field = event.target;
+  if (field.form?.id === 'wifi-live-form' && field.value && ['wifi-new-password','wifi-repeat'].includes(field.name)) {
+    wifiFieldResult(field.form, field.name);
+  }
 });
 document.addEventListener('submit', async event => {
   const form = event.target;
@@ -667,7 +727,15 @@ document.addEventListener('submit', async event => {
       notificationRoute = null;
       if (runtime.mode === 'phantom') await loadOverview(); else render();
     } catch(error) { if (error.code === 'CSRF') await handleError(error); else toast(error.message); }
-    finally { data.delete('password'); if (form.elements.password) form.elements.password.value = ''; submit.disabled = false; }
+    finally {
+      data.delete('password');
+      form.elements.password.value = '';
+      form.elements.password.type = 'password';
+      const toggle = form.querySelector('[data-input="password"]');
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Mostrar contraseña');
+      submit.disabled = false;
+    }
   } else if (form.id === 'wifi-form') {
     const name = String(data.get('network')).trim();
     if (!name) { form.elements.network.setCustomValidity('Ingresá un nombre de red.'); form.elements.network.reportValidity(); form.elements.network.setCustomValidity(''); return; }
@@ -754,7 +822,7 @@ async function handleError(error) {
   } else toast(message);
 }
 async function updateBilling(keepPages = false) {
-  if (!authenticated || runtime.mode !== 'phantom' || paymentBusy || runtime.billingRefreshing || runtime.loading) return;
+  if (!authenticated || runtime.mode !== 'phantom' || paymentBusy || runtime.billingRefreshing || runtime.invoicesLoading || runtime.loading) return;
   paymentBusy = true; runtime.billingRefreshing = true; paintBilling();
   const generation = dataGeneration;
   try {
@@ -821,7 +889,7 @@ async function refreshPayments({ targetAttemptId = null, automatic = false } = {
         runtime.returnAttempt = null;
         returnListRetries = 0;
       }
-      if (!runtime.returnAttempt && !runtime.paymentFocus?.fromReturn && serviceId) {
+      if (!runtime.returnAttempt && !targetAttemptId && !runtime.paymentFocus?.fromReturn && serviceId) {
         const pending = pendingReturn(list.items, runtime.returnedIds);
         if (pending) runtime.paymentFocus = {attemptId:pending.attempt_id, serviceId:String(serviceId), fromReturn:true};
       }
@@ -942,7 +1010,13 @@ async function boot() {
     if (generation !== dataGeneration) return;
     applyServices(session); authenticated = session.authenticated;
     if (!authenticated) resyncingService = false;
-    if (authenticated) { notificationRoute = null; resumeBilling = false; }
+    if (authenticated) {
+      if (notificationRoute && !runtime.returnAttempt && !resumeBilling) {
+        history.replaceState(history.state, '', '#/' + notificationRoute);
+      }
+      notificationRoute = null;
+      resumeBilling = false;
+    }
     setPushEnabled(session.push_enabled, toast);
     const demoStrip = document.querySelector('.demo-strip');
     demoStrip.textContent = session.mode === 'demo' ? 'Vista de prueba · Datos de ejemplo' : '';

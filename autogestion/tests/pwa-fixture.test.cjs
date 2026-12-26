@@ -1,8 +1,8 @@
-const {spawn} = require('node:child_process');
+const {startFixture} = require('./start-pwa-fixture.cjs');
 const assert = require('node:assert/strict');
 const {runInNewContext} = require('node:vm');
 const port='4179', base=`http://127.0.0.1:${port}/autogestion/`;
-const server=spawn(process.execPath,[require.resolve('./start-pwa-fixture.cjs')],{env:{...process.env,PORT:port,MI_USITTEL_TEST_PUSH:'1'},stdio:'pipe'});
+const server=startFixture({port,push:true});
 const originalFetch=global.fetch; global.fetch=(url,options={})=>originalFetch(url,{...options,headers:{...options.headers,Connection:'close'}});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function checkWorker(source, scope) {
@@ -53,7 +53,8 @@ async function checkWorker(source, scope) {
   const worker=await res.text();
   await checkWorker(worker,base);
   await checkWorker(worker,'https://portal.example/');
-  res=await fetch(base+'js/app.js');let js=await res.text();assert(js.includes("window.location.assign('./pwa-checkout?attempt='"));assert(!js.includes('window.location.assign(result.checkout_url)'));
+  res=await fetch(base+'js/app.js');assert.equal(res.status,200);const js=await res.text();assert(js.includes("window.location.assign('./pwa-checkout?attempt='"));assert(!js.includes('window.location.assign(checkout_url)'));
+  assert.equal(server.exitCode,null,'El servidor de pruebas no pudo reservar su puerto');
   let a=await call('bootstrap');assert.equal(a.r.status,200);assert.equal(a.data.authenticated,false);
   a=await call('push-status');assert.equal(a.r.status,401);
   a=await call('login',{username:'000001',password:' 00Lab-fixture! '});assert.equal(a.r.status,200,JSON.stringify(a.data));assert.equal(a.data.payments_enabled,true);
@@ -70,11 +71,14 @@ async function checkWorker(source, scope) {
   a=await call('push-register',registration);assert.equal(a.r.status,200);
   a=await call('invoices');assert.equal(a.r.status,200);
   a=await call('payment-create',{idt:'123'});assert.equal(a.r.status,200,JSON.stringify(a.data));let attempt=a.data.attempt_id;assert.match(attempt,/^[a-f0-9]{32}$/);
+  assert.equal(a.data.idt,'123');assert.equal(a.data.can_resume,true);
+  assert.match(a.data.checkout_url,/^https:\/\/siropagos\.bancoroela\.com\.ar\/Home\/Pago\/[a-f0-9]{64}$/);
+  a=await call('payments');assert.equal(a.r.status,200);assert.equal(a.data.items[0].attempt_id,attempt);
   res=await fetch(base+'pwa-checkout?attempt='+attempt);assert.equal(res.status,200);assert.match(await res.text(),/SIRO simulado/);
   res=await fetch(base+'api.php?route=payment-return&result=ok&attempt='+attempt+'&forged=1',{redirect:'manual'});assert.equal(res.status,303);assert.equal(res.headers.get('location'),'/autogestion/#/facturas?attempt='+attempt);await res.text();
   a=await call('payment-reconcile',{attempt_id:attempt});assert.equal(a.r.status,200,JSON.stringify(a.data));assert.notEqual(a.data.state,'CONFIRMED');
   a=await call('logout',{});assert.equal(a.r.status,200);a=await call('bootstrap');assert.equal(a.data.authenticated,false);a=await call('payments');assert.equal(a.r.status,401);
   a=await call('login',{username:'000001',password:' 00Lab-fixture! '});assert.equal(a.r.status,200);
   a=await call('push-status');assert.deepEqual(a.data,{active:false,device:null});
-  console.log('OK: recursos, aislamiento de checkout, sesiÃ³n, intento ficticio, retorno, conciliaciÃ³n pendiente y logout');
+  console.log('OK: recursos, aislamiento de checkout, sesión, intento ficticio, retorno, conciliación pendiente y logout');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>server.kill());

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 const source = name => import('data:text/javascript;base64,' +
   readFileSync(new URL('../js/' + name + '.js', import.meta.url)).toString('base64'));
-const { validateDebit: check } = await source('debit-validation');
+const { validateDebit: check, debitInput } = await source('debit-validation');
 const { examples, sampleIssuers } = await source('debit-examples');
 for (const [key, codes] of Object.entries({
   card: ['OK', 'OK', 'DEBIT', 'PREPAID', 'NONBANK', 'UNKNOWN', 'CHECK'],
@@ -93,3 +93,23 @@ test('Un ID arbitrario no selecciona otro contrato ni abre las herramientas de l
   assert.equal(demo.controls, false);
   assert.equal(demo.read(), null);
 });
+
+for (const method of ['account', 'card']) {
+  test(method + ' mantiene Continuar sincronizado con el número visible', () => {
+    const value = examples[method][0][1].replace(/[ -]/g, '');
+    const entered = debitInput(method, value, '');
+    assert.equal(entered.complete, true);
+    for (const extra of ['7', 'a']) {
+      const result = debitInput(method, value + extra, entered.displayed);
+      assert.equal(result.displayed, value);
+      assert.equal(result.complete, true);
+      assert.equal(result.rejected, true);
+      assert.equal(check(method, result.displayed, sampleIssuers).ok, true);
+    }
+    const partial = value.slice(0, -1);
+    assert.equal(debitInput(method, value + '2', partial).complete, false);
+    assert.equal(debitInput(method, partial, value).complete, false);
+    assert.equal(debitInput(method, value + '7', '').complete, false);
+    assert.equal(debitInput(method, value.slice(0,4) + ' - ' + value.slice(4), '').displayed, value);
+  });
+}

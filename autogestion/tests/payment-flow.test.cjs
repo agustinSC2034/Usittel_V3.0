@@ -15,7 +15,7 @@ const assert=require('node:assert/strict');
  assert.deepEqual(calls,['payment-reconcile']);assert.equal(updates,1);count++;
  await assert.rejects(resolvePaymentFlow([attempt('PENDING')],{request:async()=>attempt('CONFIRMED',{attempt_id:'b'.repeat(32)})}));count++;
  let current=true;updates=0;await resolvePaymentFlow([attempt('PENDING')],{request:async()=>{current=false;return attempt();},isCurrent:()=>current,onUpdate:()=>updates++});assert.equal(updates,0);count++;
- runtime.mode='phantom';runtime.paymentsEnabled=true;runtime.selectedServiceId='1';runtime.paymentFocus={attemptId:id,serviceId:'1'};runtime.paymentHistoryItems=[];
+ runtime.mode='phantom';runtime.paymentsEnabled=true;runtime.paymentSync='ready';runtime.selectedServiceId='1';runtime.paymentFocus={attemptId:id,serviceId:'1'};runtime.paymentHistoryItems=[];
  runtime.paymentItems=[attempt()];
  assert.match(paymentStatusBanner(),/Pago confirmado/);assert.match(paymentStatusBanner(),/121.*1 y 2 días hábiles/);assert.match(paymentPanel(),/Acreditación en proceso/);
  assert.match(invoicePayButton({id:'123'}),/disabled/);assert.match(invoiceVisibleStatus({id:'123',status:'Pendiente'}).hint,/Acreditación en proceso/);count++;

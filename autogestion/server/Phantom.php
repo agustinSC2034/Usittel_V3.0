@@ -318,10 +318,35 @@ final class Phantom {
         return invoicePage($this->invoiceRows($ida,$offset),$offset,$ida);
     }
     public function invoiceById(int $ida,string $idt): array {
+        return $this->findInvoice($idt,fn(int $offset)=>$this->invoiceRows($ida,$offset));
+    }
+
+    // Only for one read-only payments list. No cross-request cache, no reuse
+    // for checkout, document ownership, posting or a service change.
+    public function paymentInvoiceReader(int $ida): \Closure {
+        $pages=[];
+        $load=function(int $offset) use ($ida,&$pages): array {
+            if(!array_key_exists($offset,$pages)) {
+                // Mark a failed page unavailable for this batch, too. Do not
+                // multiply a timeout by the number of outstanding payments.
+                $pages[$offset]=null;
+                $rows=$this->invoiceRows($ida,$offset);
+                $pages[$offset]=array_map(static fn(array $row)=>array_intersect_key($row,
+                    ['IDT'=>true,'IDA'=>true,'Total'=>true,'Estado'=>true]),$rows);
+            }
+            return $pages[$offset]??throw new Failure('INVOICES_UNAVAILABLE');
+        };
+        return function(string $idt) use ($ida,$load): array {
+            if($this->scope===null || !in_array($ida,$this->scope,true)) throw new Failure('FORBIDDEN',403);
+            return $this->findInvoice($idt,$load);
+        };
+    }
+
+    private function findInvoice(string $idt,callable $load): array {
         if(!preg_match('/^[1-9][0-9]{0,19}$/D',$idt)) throw new Failure('BAD_REQUEST',400);
         // Bounded read-only lookup; the controlled SIRO candidate is recent.
         for($offset=0;$offset<1000;$offset+=INVOICE_PAGE_SIZE) {
-            $rows=$this->invoiceRows($ida,$offset);
+            $rows=$load($offset);
             foreach($rows as $row) if(invoiceId($row['IDT']??null)===$idt) return $row;
             if(count($rows)<INVOICE_PAGE_SIZE) break;
             $last=invoiceId(end($rows)['IDT']??null);

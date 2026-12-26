@@ -127,10 +127,8 @@ final class Payments {
     public function list(int $ida,?callable $invoice=null): array {
         $items=$this->store->transaction(fn($state)=>array_filter($state['attempts'],fn($a)=>$a['ida']===$ida));
         if($invoice!==null) {
-            foreach($items as $id=>$a) {
-                if($a['state']!=='CONFIRMED' || ($a['accreditation_state']??null)==='SETTLED') continue;
-                $items[$id]=$this->checkedAccreditation($a,$invoice);
-            }
+            $pending=array_filter($items,static fn($a)=>$a['state']==='CONFIRMED' && ($a['accreditation_state']??null)!=='SETTLED');
+            $items=array_replace($items,$this->checkAccreditations($pending,$invoice));
         }
         return array_map(__NAMESPACE__.'\\paymentPublic',array_reverse(array_values($items)));
     }
@@ -141,22 +139,39 @@ final class Payments {
             if(!$a || $a['ida']!==$ida) throw new Failure('PAYMENT_NOT_FOUND',404);
             return $a;
         });
-        return paymentPublic($this->checkedAccreditation($a,$invoice));
+        return paymentPublic($this->checkAccreditations([$id=>$a],$invoice)[$id]);
     }
-    private function checkedAccreditation(array $a,callable $invoice): array {
-        if($a['state']!=='CONFIRMED' || time()-($a['accreditation_checked_at']??0)<5) return $a;
-        $previous=$a;
-        $a['accreditation_checked_at']=time();
-        try {
-            $row=$invoice($a['idt']);$this->assertPostingInvoice($row,$a,$a['ida']);
-            $a['accreditation_state']=$row['Estado']==='PAGADA'?'SETTLED':'WAITING';
-        } catch(\Throwable) {$a['accreditation_state']='UNKNOWN';}
-        return $this->store->transaction(function(&$state,$save) use($previous,$a) {
-            $id=$a['attempt_id'];
-            if($state['attempts'][$id]!==$previous) return $state['attempts'][$id];
-            $state['attempts'][$id]=$a;
-            $save();
-            return $a;
+    private function checkAccreditations(array $snapshot,callable $invoice): array {
+        // External reads run outside the journal lock. Commit all observations
+        // together without overwriting an attempt updated by another request.
+        $updates=[];
+        foreach($snapshot as $id=>$a) {
+            if($a['state']!=='CONFIRMED' || time()-($a['accreditation_checked_at']??0)<5) continue;
+            try {
+                $row=$invoice($a['idt']);
+                $this->assertPostingInvoice($row,$a,$a['ida']);
+                $a['accreditation_state']=$row['Estado']==='PAGADA'?'SETTLED':'WAITING';
+            } catch(\Throwable) {
+                $a['accreditation_state']='UNKNOWN';
+            }
+            $a['accreditation_checked_at']=time();
+            $updates[$id]=$a;
+        }
+        if(!$updates) return $snapshot;
+        return $this->store->transaction(static function(&$state,$save) use($snapshot,$updates) {
+            $changed=false;
+            foreach($updates as $id=>$a) {
+                $current=$state['attempts'][$id]??null;
+                if(!$current || $current['ida']!==$a['ida']) throw new Failure('PAYMENT_NOT_FOUND',404);
+                if($current!==$snapshot[$id]) {
+                    $snapshot[$id]=$current;
+                    continue;
+                }
+                $snapshot[$id]=$state['attempts'][$id]=$a;
+                $changed=true;
+            }
+            if($changed) $save();
+            return $snapshot;
         });
     }
     public function create(int $ida,string $idt,callable $invoice): array {

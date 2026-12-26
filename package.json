@@ -13,7 +13,7 @@
     "test:mesh": "node tests/mesh-calculator.test.cjs",
     "check:mi-usittel": "node autogestion/check.cjs",
     "dev:mi-usittel:php": "node autogestion/start-php.cjs",
-    "test:mi-usittel": "node autogestion/tests/run.cjs && node autogestion/tests/service-catalog.test.cjs && node autogestion/tests/wifi-input.test.cjs && node autogestion/tests/presentation.test.cjs && node autogestion/tests/central-chat.test.cjs && node autogestion/tests/central-identity.test.cjs && node autogestion/tests/central-entry.test.cjs && node autogestion/tests/payment-flow.test.cjs",
+    "test:mi-usittel": "node autogestion/tests/run.cjs && node autogestion/tests/service-catalog.test.cjs && node autogestion/tests/wifi-input.test.cjs && node autogestion/tests/presentation.test.cjs && node autogestion/tests/central-chat.test.cjs && node autogestion/tests/central-identity.test.cjs && node autogestion/tests/central-entry.test.cjs && node autogestion/tests/payment-flow.test.cjs && node autogestion/tests/billing-state.test.mjs && node autogestion/tests/debit.test.mjs && node autogestion/tests/central-profile-action.test.cjs && node tests/mi-usittel-htaccess.test.cjs && node autogestion/tests/pwa-fixture.test.cjs",
     "dev:mi-usittel": "node autogestion/serve.cjs",
     "build:mi-usittel": "tailwindcss -c autogestion/tailwind.config.cjs -i autogestion/styles.css -o autogestion/assets/app.css --minify",
     "watch:mi-usittel": "npm run build:mi-usittel -- --watch",

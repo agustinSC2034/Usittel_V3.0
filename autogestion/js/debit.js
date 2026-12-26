@@ -16,6 +16,7 @@ export function debitBanner() {
   const state = lab() && demo.read();
   const states = lab() && demo.controls ? labStates : customerStates;
   const prefix = lab() && demo.controls ? `Prueba · ID ${demo.id} · ` : '';
+  // The current enrollment is only known after opening the standalone page.
   const action = state ? 'Ver estado' : runtime.debitEnrollment ? 'Ver' : lab() ? 'Adherirme' : 'Solicitar';
   return `<button class="debit-entry" type="button" data-action="debit-open">
     <span class="debit-mark">${icon('repeat')}</span>

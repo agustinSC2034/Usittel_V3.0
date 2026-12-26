@@ -66,6 +66,15 @@ async function login(j,user='000001',password=' 00Lab-fixture! ') {await j.call(
   const serviceTests=spawnSync(php,[path.join(__dirname,'services-unit.php')],{env:fixtureEnv,encoding:'utf8'});
   check('reglas de asociación y recuperación de selección',()=>{assert.equal(serviceTests.status,0,serviceTests.stderr);assert.match(serviceTests.stdout,/^[0-9]+$/);});
   count+=Number(serviceTests.stdout)-1;
+  for (const name of ['debit','debit-enrollment','debit-siro-http']) {
+    const result=spawnSync(php,[path.join(__dirname,name+'.php')],{env:fixtureEnv,encoding:'utf8'});
+    check('débito aislado '+name,()=>{
+      assert.equal(result.status,0,result.stderr);
+      if(name==='debit') assert.match(result.stdout,/^OK/);
+      else assert.match(result.stdout,/^[1-9][0-9]*$/);
+    });
+    if(name!=='debit') count+=Number(result.stdout)-1;
+  }
   const paymentTests=spawnSync(php,[path.join(__dirname,'payments.php'),dir],{env:fixtureEnv,encoding:'utf8'});
   check('servicio SIRO con fixtures: identidad, intentos, importes y recuperación',()=>{assert.equal(paymentTests.status,0,paymentTests.stdout+paymentTests.stderr);assert.match(paymentTests.stdout,/PAYMENT_CHECKS=/);});
   count+=Number(paymentTests.stdout.match(/PAYMENT_CHECKS=(\d+)/)[1])-1;
@@ -434,7 +443,7 @@ async function login(j,user='000001',password=' 00Lab-fixture! ') {await j.call(
   });
   check('formulario Wi-Fi simplificado y payload sin contraseña de cuenta',()=>{
     const appSource=fs.readFileSync(path.join(root,'js','app.js'),'utf8');
-    const wifiForm=appSource.match(/function wifiForm\([\s\S]*?\n}\nfunction wifiFieldResult/);
+    const wifiForm=appSource.match(/function wifiForm\([\s\S]*?\r?\n}\r?\nfunction wifiFieldResult/);
     assert.ok(wifiForm);assert.match(appSource,/openDialog\('Configurar Wi-Fi',wifiForm/);
     assert.match(wifiForm[0],/Ingresá los nuevos datos de tu red\./);
     for(const label of ['Nombre de red 2,4 GHz','Nombre de red 5 GHz','Nueva contraseña','Repetí la contraseña',

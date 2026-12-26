@@ -8,28 +8,46 @@ const apiUrl = route => {
   return `api.php?${params.toString()}`;
 };
 const serviceHeaders = () => serviceRevision ? { 'X-Service-Revision': serviceRevision } : {};
+function httpError(response, json, fallback) {
+  const code = typeof json?.error?.code === 'string' ? json.error.code : undefined;
+  const isSession = response.status === 401 || code === 'SERVICE_CHANGED' || code === 'CSRF';
+  const message = response.status === 401 ? 'Tu sesión venció. Volvé a ingresar.'
+    : (isSession || response.status < 500) && typeof json?.error?.message === 'string'
+      ? json.error.message : fallback;
+  const error = new Error(message);
+  error.status = response.status;
+  error.code = code;
+  return error;
+}
+
 async function pdf(route, failureMessage) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 65000);
   try {
     const response = await fetch(apiUrl(route), { credentials: 'same-origin', cache: 'no-store', signal: controller.signal, headers: serviceHeaders() });
+    const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
     if (!response.ok) {
-      const json = await response.json(); const error = new Error(json.error?.message || failureMessage);
-      error.code = json.error?.code; error.status = response.status; throw error;
+      const json = type === 'application/json' ? await response.json().catch(() => null) : null;
+      throw httpError(response, json, failureMessage);
     }
-    if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/pdf') throw new Error('Documento no válido.');
+    if (type !== 'application/pdf' || !response.body) throw new Error(failureMessage);
     const reader = response.body.getReader(); const chunks = []; let size = 0;
     while (true) {
       const { value, done } = await reader.read(); if (done) break;
       size += value.length;
-      if (size > 10485760) { await reader.cancel(); throw new Error('El documento supera el tamaño permitido.'); }
+      if (size > 10485760) { await reader.cancel(); throw new Error(failureMessage); }
       chunks.push(value);
     }
-    return new Blob(chunks, { type: 'application/pdf' });
+    const blob = new Blob(chunks, { type: 'application/pdf' });
+    if (await blob.slice(0, 5).text() !== '%PDF-') throw new Error(failureMessage);
+    return blob;
+  } catch (error) {
+    if (error.status) throw error;
+    throw new Error(failureMessage);
   } finally { clearTimeout(timer); }
 }
-export const invoicePdf = id => pdf(`invoice-document?id=${encodeURIComponent(id)}`, 'No pudimos descargar la factura.');
-export const paymentReceiptPdf = id => pdf(`payment-receipt?id=${encodeURIComponent(id)}`, 'No pudimos descargar el comprobante.');
+export const invoicePdf = id => pdf(`invoice-document?id=${encodeURIComponent(id)}`, 'No pudimos descargar la factura. Volvé a intentar.');
+export const paymentReceiptPdf = id => pdf(`payment-receipt?id=${encodeURIComponent(id)}`, 'No pudimos descargar el comprobante. Volvé a intentar.');
 export async function request(route, data) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), route.startsWith('debit-') ? 215000 : route.startsWith('payment-') ? 110000 : 65000);
@@ -37,8 +55,9 @@ export async function request(route, data) {
     const response = await fetch(apiUrl(route), { credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
       headers: serviceHeaders(),
       ...(data === undefined ? {} : { method: 'POST', headers: { ...serviceHeaders(), 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify(data) }) });
-    const json = await response.json();
-    if (!response.ok) { const error = new Error(json.error?.message || 'No pudimos consultar la información.'); error.code = json.error?.code; error.status = response.status; throw error; }
+    const json = await response.json().catch(() => null);
+    if (!response.ok) throw httpError(response, json, 'No pudimos completar la consulta. Volvé a intentar.');
+    if (!json || typeof json !== 'object') throw new Error();
     if (json.csrf) csrf = json.csrf;
     if (['bootstrap', 'login', 'select-service'].includes(route)) serviceRevision = json.serviceRevision || '';
     return json;

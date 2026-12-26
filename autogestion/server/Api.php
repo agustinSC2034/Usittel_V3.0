@@ -237,7 +237,7 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
         set_time_limit(100);
         $payments=new Payments(new PaymentStore($dir),$siro??new SiroHttp($c,$settings),$settings,
             fn(int $customer,string $invoice)=>$ph->confirmedPaymentPromise($customer,$invoice));
-        if($route==='payments') jsonReply(['items'=>$payments->list($ida,fn(string $idt)=>$ph->invoiceById($ida,$idt))]);
+        if($route==='payments') jsonReply(['items'=>$payments->list($ida,$ph->paymentInvoiceReader($ida))]);
         $b=body();$field=$route==='payment-create'?'idt':'attempt_id';
         if(array_keys($b)!==[$field] || !is_string($b[$field])) throw new Failure('BAD_REQUEST',400);
         $payableInvoice=static function(string $idt) use($ph,$ida): array {
@@ -306,15 +306,15 @@ function fail(\Throwable $e): never {
         'INVOICE_PAGE_SEQUENCE','INVOICE_HISTORY_CHANGED'=>'El historial cambió o la página ya no es válida. Recargá para volver a empezar.',
         'INVOICES_ORDER','INVOICES_DUPLICATE'=>'No pudimos validar el orden del historial. Recargá para volver a intentar.',
         'INVOICE_NOT_FOUND'=>'La factura no pertenece al historial consultado en esta sesión.',
-        'DOCUMENT_NOT_CONFIGURED'=>'La descarga real todavía espera confirmar el endpoint de Phantom.',
-        'DOCUMENT_UNAVAILABLE'=>'Esta factura no tiene un documento disponible.',
+        'DOCUMENT_NOT_CONFIGURED'=>'La descarga de facturas no está disponible por el momento.',
+        'DOCUMENT_UNAVAILABLE'=>'Esta factura todavía no tiene un documento disponible.',
         'PAYMENT_HISTORY_DISABLED'=>'Los movimientos no están disponibles para este servicio.',
         'PAYMENT_PORTAL_EXPIRED'=>'Tu sesión venció. Volvé a ingresar.',
         'PAYMENT_RECEIPT_UNAVAILABLE'=>'Este movimiento no tiene un comprobante disponible.',
         'PAYMENT_RECEIPT_HTTP','PAYMENT_RECEIPT_FORMAT','PAYMENT_HISTORY_FORMAT','PAYMENT_HISTORY_SCHEMA','PAYMENT_HISTORY_DUPLICATE'=>'No pudimos consultar los movimientos. Volvé a intentar.',
         'SERVICE_CHANGED'=>'El servicio cambió en otra pestaña. Recargá para continuar.',
         'WIFI_UNAVAILABLE'=>'El cambio de Wi-Fi todavía no está habilitado para este equipo. Podemos ayudarte por WhatsApp.',
-        'WIFI_INPUT'=>'Usá de 8 a 20 caracteres: letras, números, @, _ o punto. La clave también admite # y $. Sin espacios.',
+        'WIFI_INPUT'=>'Revisá el nombre de la red y la contraseña. Usá entre 8 y 20 caracteres en la clave. No se admiten espacios, # ni $.',
         'TICKETS_DISABLED','TICKETS_CONFIGURATION'=>'Esta solicitud todavía no está disponible desde tu cuenta.',
         'TICKETS_REVIEW'=>'Ya hay una solicitud que necesita revisión. Contactanos para continuar.',
         'REQUEST_EXPIRED'=>'Volvé a abrir la solicitud para continuar.',
@@ -326,7 +326,7 @@ function fail(\Throwable $e): never {
         'SPEEDTEST_UNAVAILABLE','SPEEDTEST_CONFIGURATION'=>'La prueba de velocidad todavía no está disponible. Volvé a intentar más adelante.',
         'BAD_REQUEST','FORBIDDEN'=>'La consulta no está permitida.',
         'PAYMENT_NOT_UNPAID'=>'Esta factura no está pendiente de pago.',
-        'PAYMENT_INVOICE_CHANGED'=>'La factura cambió. Actualizamos sus datos; el intento anterior necesita revisión.',
+        'PAYMENT_INVOICE_CHANGED'=>'La factura cambió. Revisá los datos actualizados antes de continuar.',
         'PAYMENT_BALANCE'=>'El saldo es menor que el importe de la factura. Revisá Movimientos y consultá a Soporte antes de pagar.',
         'PAYMENT_RATE_LIMIT'=>'Alcanzaste el límite de intentos. Revisá Movimientos y esperá 15 minutos.',
         'SIRO_DISABLED','SIRO_CONFIGURATION'=>'El portal de pagos no está disponible. Contactá a Soporte.',

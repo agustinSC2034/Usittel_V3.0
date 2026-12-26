@@ -17,7 +17,7 @@ assert.doesNotMatch(source, /RewriteRule/);
 assert.match(source, /FilesMatch "\^\(\?!api\\\.php\$\)\.\+\\\.php\$"/);
 assert.match(router, /Content-Security-Policy:[^\n]*https:\/\/web\.central\.chat/);
 assert.match(router, /\$measurementOrigin/);
-assert.match(router, /===\s*'api\.php'/);
+assert.match(router, /\$physicalEntry\s*=\s*\$routePath\s*===\s*'\/api\.php'/);
 assert.match(api, /return `api\.php\?/);
 assert.doesNotMatch(api, /production-router\.php/);
 assert.doesNotMatch(api, /fetch\(`api\//);

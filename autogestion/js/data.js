@@ -1,8 +1,9 @@
 // Live state starts empty. Demo fixtures are loaded only after server bootstrap.
-export const runtime = { mode: null, services: [], selectedServiceId: null, servicesUnavailable: false, paymentsEnabled: false, phantomPostingEnabled: false, paymentHistoryEnabled: false, paymentItems: [], paymentFocus: null, paymentError: '', paymentHistoryItems: [], paymentHistoryError: '', movementPage: 0, billingView: 'invoices', billingRefreshing: false, backend: true, loading: false, error: '', warnings: [], nextOffset: null, endReached: false, invoicesLoading: false, servicePresentation: null, commercialOffers: [] };
+export const runtime = { mode: null, services: [], selectedServiceId: null, servicesUnavailable: false, paymentsEnabled: false, phantomPostingEnabled: false, paymentHistoryEnabled: false, paymentItems: [], paymentFocus: null, returnAttempt: null, paymentSync: 'idle', paymentError: '', paymentHistoryItems: [], paymentHistoryState: 'idle', paymentHistoryError: '', movementPage: 0, billingView: 'invoices', billingRefreshing: false, backend: true, loading: false, error: '', warnings: [], nextOffset: null, endReached: false, invoicesLoading: false, servicePresentation: null, commercialOffers: [] };
 const emptyCustomer = () => ({ name: null, email: null, phone: null, address: null, city: null, plan: null, products: null, serviceStatus: null, connectionState: null, equipmentState: null, network: null, speed: null });
 runtime.connectionRefreshing=false;runtime.connectionDetails=null;runtime.connectionError='';
 runtime.serviceOptions=[];runtime.serviceRequests=[];
+runtime.requestRefreshing = null; runtime.requestError = '';
 export let customer = emptyCustomer();
 export let invoices = [];
 export let ticket = null;
@@ -11,7 +12,31 @@ export let credit = null;
 export let nextDue = null;
 export const display = value => value === null || value === undefined || value === '' ? 'No disponible' : String(value);
 export const money = value => typeof value === 'number' && Number.isFinite(value) ? '$' + new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(value) : 'No disponible';
-export function clearData() { runtime.serviceRequestsUnavailable=false;runtime.serviceOptions=[];runtime.serviceRequests=[];runtime.connectionRefreshing=false;runtime.connectionDetails=null;runtime.connectionError=""; runtime.servicePresentation=null;runtime.commercialOffers=[]; runtime.paymentItems = []; runtime.paymentError = ''; runtime.paymentHistoryItems = []; runtime.paymentHistoryError = ''; runtime.movementPage = 0; customer = emptyCustomer(); invoices = []; ticket = null; debt = null; credit = null; nextDue = null; runtime.nextOffset = null; runtime.endReached = false; runtime.invoicesLoading = false; runtime.warnings = []; }
+export function clearData() {
+  runtime.serviceRequestsUnavailable = false;
+  runtime.requestRefreshing = null; runtime.requestError = '';
+  runtime.serviceOptions = []; runtime.serviceRequests = [];
+  runtime.connectionRefreshing = false; runtime.connectionDetails = null; runtime.connectionError = '';
+  runtime.servicePresentation = null; runtime.commercialOffers = [];
+  runtime.paymentItems = []; runtime.paymentError = ''; runtime.paymentSync = 'idle';
+  runtime.paymentHistoryItems = []; runtime.paymentHistoryError = ''; runtime.paymentHistoryState = 'idle';
+  runtime.movementPage = 0;
+  customer = emptyCustomer(); invoices = []; ticket = null; debt = null; credit = null; nextDue = null;
+  runtime.nextOffset = null; runtime.endReached = false; runtime.invoicesLoading = false; runtime.warnings = [];
+}
+
+// Dates from the server are instants in UTC. Plain CRM calendar dates must not shift.
+const argentinaDate = new Intl.DateTimeFormat('es-AR', {
+  timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+export function localDateTime(value) {
+  if (typeof value !== 'string' || !value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('/');
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? argentinaDate.format(time) : '';
+}
+export const shortReference = id => /^[a-f0-9]{32}$/.test(id) ? id.slice(0, 10) : '';
 export async function initialize(mode) {
   if (!['demo', 'phantom'].includes(mode)) throw new Error('Modo de servidor no válido.');
   runtime.mode = mode; clearData();
@@ -23,7 +48,12 @@ export async function initialize(mode) {
   }
 }
 export function applyOverview(data) {
-  runtime.serviceOptions=data.serviceOptions||[];runtime.serviceRequests=data.serviceRequests||[];runtime.serviceRequestsUnavailable=data.serviceRequestsUnavailable===true;runtime.servicePresentation=data.servicePresentation&&typeof data.servicePresentation==='object'?data.servicePresentation:null;runtime.commercialOffers=Array.isArray(data.commercialOffers)?data.commercialOffers:[];
+  runtime.serviceOptions = data.serviceOptions || [];
+  runtime.serviceRequests = Array.isArray(data.serviceRequests) ? data.serviceRequests.filter(r => r && typeof r.id === 'string') : [];
+  runtime.serviceRequestsUnavailable = data.serviceRequestsUnavailable === true ||
+    (data.serviceRequests != null && (!Array.isArray(data.serviceRequests) || data.serviceRequests.length !== runtime.serviceRequests.length));
+  runtime.servicePresentation = data.servicePresentation && typeof data.servicePresentation === 'object' ? data.servicePresentation : null;
+  runtime.commercialOffers = Array.isArray(data.commercialOffers) ? data.commercialOffers : [];
   customer = { ...emptyCustomer(), ...data.customer }; invoices = data.invoices.items;
   debt = data.account.debt; credit = data.account.credit; nextDue = data.nextDue;
   runtime.warnings = data.warnings; runtime.nextOffset = data.invoices.nextOffset; runtime.endReached = data.invoices.endReached === true;

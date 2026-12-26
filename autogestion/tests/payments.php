@@ -400,4 +400,57 @@ foreach(['IMPAGA','PAGADA','foreign','amount','timeout'] as $native) {
     $p->list(1,fn()=>throw new \RuntimeException('Must throttle repeated reads'));ok($reads===1);
     failure(fn()=>$p->accreditation(5,$a['attempt_id'],fn()=>row()),'PAYMENT_NOT_FOUND');
 }
+// One contract, three pages and 25 confirmed payments. A second list should
+// reuse only the five-second observation, never invoice data from a prior request.
+require_once __DIR__.'/FixtureTransport.php';
+[$p,$store,$g,$dir,$a]=$confirmAttempt();
+file_put_contents($dir.'/scenario','history-many');
+file_put_contents($dir.'/payment-invoice-total','121.00');
+$ph=new Phantom(['phantom_url'=>'https://fixture.invalid/API_Rest.php','api_user'=>'fixture-api','api_pass'=>'fixture-api-secret'],
+    $dir,new FixtureTransport($dir));
+$ph->scope([1]);
+$store->transaction(function(&$s,$save) use($a) {
+    $confirmed=$s['attempts'][$a['attempt_id']];
+    $s['attempts']=[];
+    for($i=0;$i<25;$i++) {
+        $id=sprintf('%032x',$i);
+        $s['attempts'][$id]=array_replace($confirmed,['attempt_id'=>$id,'idt'=>(string)(1000-$i)]);
+    }
+    $save();
+});
+$reads=static fn()=>substr_count(file_get_contents($dir.'/trace.txt'),'Phantom_Ultima_Factura:1');
+$reader=$ph->paymentInvoiceReader(1);
+$listed=$p->list(1,$reader);
+ok(count($listed)===25 && $reads()===3);
+ok(array_unique(array_column($listed,'accreditation_state'))===['WAITING']);
+ok($listed[0]['idt']==='976' && $listed[24]['idt']==='1000');
+ok(!isset($reader('1000')['Hash_Descarga']));
+$ph->scope([5]);failure(fn()=>$reader('1000'),'FORBIDDEN');
+$ph->scope([1]);
+$p->list(1,$ph->paymentInvoiceReader(1));ok($reads()===3);
+$age=static function() use($store) {
+    $store->transaction(function(&$s,$save){foreach($s['attempts'] as &$r)$r['accreditation_checked_at']=0;$save();});
+};
+$age();
+file_put_contents($dir.'/scenario','invoice-failure');
+$listed=$p->list(1,$ph->paymentInvoiceReader(1));
+ok(array_unique(array_column($listed,'accreditation_state'))===['UNKNOWN'] && $reads()===4);
+$age();
+file_put_contents($dir.'/scenario','history-many');touch($dir.'/phantom-posted');
+$reader=$ph->paymentInvoiceReader(1);
+$listed=$p->list(1,function($idt) use($store,$reader){
+    if($idt==='1000') {
+        // A concurrent update during a slow read must win for that record alone.
+        $store->transaction(function(&$s,$save){
+            $s['attempts'][str_repeat('0',32)]['accreditation_state']='UNKNOWN';
+            $s['attempts'][str_repeat('0',32)]['accreditation_checked_at']=time();
+            $save();
+        });
+    }
+    return $reader($idt);
+});
+ok($reads()===7 && $listed[24]['accreditation_state']==='UNKNOWN');
+ok(count(array_filter($listed,fn($a)=>$a['accreditation_state']==='SETTLED'))===24);
+ok($p->list(1)===$listed);
+failure(fn()=>$ph->paymentInvoiceReader(5)('1000'),'FORBIDDEN');
 echo 'PAYMENT_CHECKS='.$count.PHP_EOL;

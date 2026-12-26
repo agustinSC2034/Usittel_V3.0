@@ -118,6 +118,19 @@
  .addon-options { grid-template-columns:1fr; gap:20px; }
  .addon-options>div { border-bottom:1px solid var(--line); padding-bottom:12px; }
 }
+
+#request-tracking:not(:empty) { margin:28px 0; padding:22px 0 8px; border-block:1px solid var(--line); }
+#request-tracking [role="alert"] { margin-top:12px; color:#714b0d; }
+.request-list { list-style:none; margin:0; padding:0; }
+.request-row { display:flex; gap:10px 20px; align-items:flex-start; justify-content:space-between; padding:18px 0; }
+.request-row + .request-row { border-top:1px solid var(--line); }
+.request-row h3 { font-size:16px; }
+.request-row .field-hint { margin:4px 0 0; }
+.request-actions { display:flex; flex-direction:column; align-items:flex-end; font-size:14px; }
+@media(max-width:600px) {
+  .request-row { flex-direction:column; }
+  .request-actions { width:100%; flex-direction:row; justify-content:space-between; align-items:center; flex-wrap:wrap; }
+}
 @media(prefers-reduced-motion:reduce) { .is-running .dial-value,.spinning { animation:none; }.dial-value { transition:none; } }
 @media(max-width:380px) { .speed-metrics-live { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; } }
 
@@ -604,3 +617,13 @@
 }
 @media(max-width:380px) { .home-actions > div { grid-template-columns:1fr; } }
 @media(prefers-reduced-motion:reduce) { .faq-item summary .icon { transition:none; } }
+
+.billing-breakdown { font-size:15px; font-weight:600; margin-top:8px; }
+.billing-help { display:flex; flex-wrap:wrap; align-items:center; gap:4px 22px; margin:-4px 0 20px; }
+.payment-status [role="alert"] { margin:12px 0; color:#714b0d; }
+.payment-status .button { margin-top:10px; }
+.payment-status .field-hint { line-height:1.5; }
+@media(max-width:480px) {
+  .billing-help .button { width:100%; }
+  .billing-help { justify-content:space-around; }
+}

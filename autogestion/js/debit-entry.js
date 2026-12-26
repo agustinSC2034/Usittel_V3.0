@@ -1,5 +1,5 @@
 import { request } from './api.js';
-import { validateDebit } from './debit-validation.js';
+import { debitInput, validateDebit } from './debit-validation.js';
 import { escapeHTML as e, operationAlert, icon } from './components.js';
 
 const panel = document.querySelector('#flow');
@@ -123,19 +123,14 @@ function choose(method) {
     input.value = preview[method][isCard && sample === 'cliente5' ? 1 : 0][1];
     next.disabled = false;
   }
-  const length = isCard ? 16 : 22;
-  let lastValid = '';
+  let lastValid = input.value;
   input.oninput = () => {
-    const digits = input.value.replace(/[ -]/g, '');
-    if (!/^[0-9]*$/.test(digits) || digits.length > length) {
-      input.value = lastValid;
-      feedback.textContent = `Ingresá solo los ${length} dígitos.`;
-      next.disabled = true;
-      return;
-    }
-    input.value = lastValid = digits;
-    feedback.textContent = '';
-    next.disabled = digits.length !== length;
+    const { displayed, rejected, length, complete } = debitInput(method, input.value, lastValid);
+    input.value = lastValid = displayed;
+    next.disabled = !complete;
+    feedback.textContent = !rejected ? '' : complete
+      ? 'Conservamos el número anterior. Revisalo antes de continuar.'
+      : `Ingresá solo los ${length} dígitos.`;
   };
   input.onkeydown = event => { if (event.key === 'Enter') next.click(); };
   next.onclick = async () => {

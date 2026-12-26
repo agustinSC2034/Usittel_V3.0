@@ -28,7 +28,7 @@ $content = file_get_contents($file);
 if ($relative === 'index.html') $content = str_replace('<div id="app"></div>', '<p>ENTORNO DE PRUEBA AISLADO · DATOS FICTICIOS · SIN PAGOS REALES</p><div id="app"></div>', $content);
 if ($relative === 'js/app.js') {
     // Refuse to serve the app if the expected production redirect has changed.
-    $original = 'window.location.assign(result.checkout_url);';
+    $original = 'window.location.assign(checkout_url);';
     if (substr_count($content, $original) !== 1) { http_response_code(500); exit('La adaptación de prueba requiere revisión.'); }
     $content = str_replace($original, "window.location.assign('./pwa-checkout?attempt=' + encodeURIComponent(result.attempt_id));", $content);
 }

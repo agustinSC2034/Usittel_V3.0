@@ -1,4 +1,4 @@
-import { addressLabel, money, runtime } from './data.js';
+import { addressLabel, invoices, money, runtime } from './data.js';
 
 export const escapeHTML = value => String(value ?? 'No disponible').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 export const icon = (name, extra = '') => `<svg class="icon ${extra}" aria-hidden="true" focusable="false"><use href="assets/icons.svg#${name}"></use></svg>`;
@@ -15,7 +15,14 @@ export function operationAlert(tone, title, description = '') {
 }
 const confirmedAttempt = item => runtime.mode === 'phantom' ? runtime.paymentItems.find(a => a.idt === item.id && a.state === 'CONFIRMED') : null;
 const activePaymentAttempt = item => runtime.mode === 'phantom' ? confirmedAttempt(item) || runtime.paymentItems.find(a => a.idt === item.id && !['CANCELLED','REJECTED'].includes(a.state)) || runtime.paymentItems.find(a => a.idt === item.id) : null;
-export const canResumePayment = attempt => ['PENDING', 'UNCONFIRMED'].includes(attempt?.state) && attempt.can_resume === true &&
+// A list error is not evidence that this invoice has never been paid.
+export const paymentReady = () => runtime.paymentsEnabled && runtime.paymentSync === 'ready' &&
+  !runtime.paymentError && !runtime.returnAttempt && !runtime.billingRefreshing;
+export const invoiceAlreadyPaid = attempt => !!attempt && (
+  invoices.some(item => item.id === attempt.idt && item.status === 'Pagada') ||
+  runtime.paymentItems.some(item => item.idt === attempt.idt && item.state === 'CONFIRMED')
+);
+export const canResumePayment = attempt => !invoiceAlreadyPaid(attempt) && ['PENDING', 'UNCONFIRMED'].includes(attempt?.state) && attempt.can_resume === true &&
   !(runtime.paymentFocus?.fromReturn && runtime.paymentFocus.serviceId === String(runtime.selectedServiceId) &&
     runtime.paymentFocus.attemptId === attempt.attempt_id);
 function returnedPayment(item) {
@@ -24,11 +31,15 @@ function returnedPayment(item) {
   return runtime.paymentItems.find(a => a.attempt_id === focus.attemptId && a.idt === item.id && !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(a.state));
 }
 export function invoiceVisibleStatus(item) {
-  const returned = returnedPayment(item);
-  if (returned) {
+  const active = activePaymentAttempt(item);
+  if (item.status === 'Pendiente' && (returnedPayment(item) ||
+      (['CREATING', 'PENDING', 'UNCONFIRMED'].includes(active?.state) && !canResumePayment(active)))) {
     return { label: 'En verificación', hint: 'No vuelvas a pagar esta factura.' };
   }
   const attempt = confirmedAttempt(item);
+  if (!attempt && item.status === 'Pendiente' && (runtime.returnAttempt || runtime.paymentError)) {
+    return { label: item.status, hint: 'Si ya pagaste, verificá el estado antes de volver a pagar.' };
+  }
   if (item.status === 'Pagada' || !attempt) return { label: item.status, hint: '' };
   if (attempt.accreditation_state === 'SETTLED') return { label: 'Pagada', hint: '' };
   return { label: 'Pago confirmado', hint: 'Acreditación en proceso. No vuelvas a pagar esta factura.' };
@@ -53,24 +64,51 @@ export const action = (label, name, id, symbol = '') => `<button class="text-act
 export function input(label, name, { value = '', type = 'text', required = true, autocomplete = 'off', hint = '', extra = '' } = {}) {
   return `<div class="field"><label for="${name}">${label}</label><div class="input-wrap"><input id="${name}" name="${name}" type="${type}" value="${escapeHTML(value)}" ${required ? 'required' : ''} autocomplete="${autocomplete}" ${hint ? `aria-describedby="${name}-hint"` : ''} ${extra}>${type === 'password' ? `<button type="button" class="password-toggle" data-action="toggle-password" data-input="${name}" aria-label="Mostrar ${label.toLowerCase()}" aria-pressed="false">${icon('eye')}</button>` : ''}</div>${hint ? `<p id="${name}-hint" class="field-hint">${hint}</p>` : ''}</div>`;
 }
-export function invoicePayButton(item, attrs = '') {
-  const returned = returnedPayment(item);
-  if (returned) {
-    if (runtime.paymentFocus.checking) return '<button type="button" class="button" disabled aria-busy="true">Verificando pago…</button>';
-    return button('Consultar estado', 'payment-check', { attrs: `data-attempt="${escapeHTML(returned.attempt_id)}" ${attrs}` });
-  }
-  const real = runtime.mode === 'phantom';
+// Use the same decision for the table, the detail dialog and the actual click.
+// Never trust a button left in the DOM after a late payment response.
+export function invoicePaymentAction(item) {
+  if (runtime.mode !== 'phantom') return { label: 'Pagar', action: 'pay' };
+  if (!item || item.status !== 'Pendiente') return { label: 'Pago no disponible' };
   const active = activePaymentAttempt(item);
-  const resumable = canResumePayment(active);
-  const renewable = ['CANCELLED', 'REJECTED'].includes(active?.state) && active.phantom_posting_state === 'NOT_POSTED';
-  const openable = resumable || renewable;
-  const checkable = ['CREATING', 'PENDING', 'UNCONFIRMED'].includes(active?.state) && !resumable;
-  let label = 'Pagar';
-  if (active?.state === 'CONFIRMED') label = active.accreditation_state === 'SETTLED' ? 'Pago registrado' : 'Pago confirmado';
-  else if (checkable) label = 'Consultar estado';
-  else if (resumable) label = 'Retomar pago';
-  else if (active && !openable) label = 'Pago en verificación';
-  return button(label, openable ? 'payment-resume' : checkable ? 'payment-check' : 'pay', { iconName: openable || !active ? 'external-link' : '', attrs: `data-id="${escapeHTML(item.id)}" ${openable || checkable ? `data-attempt="${escapeHTML(active.attempt_id)}"` : ''} ${attrs} ${real && (!runtime.paymentsEnabled || (active && !openable && !checkable)) ? 'disabled' : ''}` });
+  if (active?.state === 'CONFIRMED') {
+    return { label: active.accreditation_state === 'SETTLED' ? 'Pago registrado' : 'Pago confirmado' };
+  }
+  if (!runtime.paymentsEnabled) return { label: 'Pago no disponible' };
+  if (!paymentReady()) {
+    if (runtime.paymentSync === 'loading' || runtime.billingRefreshing) return { label: 'Consultando pagos…', busy: true };
+    return { label: 'Consultar estado', action: 'billing-refresh' };
+  }
+  if (!active) return { label: 'Pagar', action: 'pay' };
+  const returned = returnedPayment(item);
+  if (returned && runtime.paymentFocus.checking) return { label: 'Verificando pago…', busy: true };
+  if (returned) return { label: 'Consultar estado', action: 'payment-check', attempt: returned.attempt_id };
+  if (canResumePayment(active)) return { label: 'Retomar pago', action: 'payment-resume', attempt: active.attempt_id };
+  if (['CANCELLED', 'REJECTED'].includes(active.state) && active.phantom_posting_state === 'NOT_POSTED') {
+    return { label: 'Pagar', action: 'payment-resume', attempt: active.attempt_id };
+  }
+  return { label: 'Consultar estado', action: 'payment-check', attempt: active.attempt_id };
+}
+
+export function invoicePayButton(item, attrs = '') {
+  // The row and the dialog already show the confirmation in their status field.
+  if (confirmedAttempt(item) && item.status === 'Pendiente') return '';
+  const { label, action, attempt, busy } = invoicePaymentAction(item);
+  const controls = [
+    'data-id="' + escapeHTML(item.id) + '"',
+    attempt ? 'data-attempt="' + escapeHTML(attempt) + '"' : '',
+    attrs, action ? '' : 'disabled', busy ? 'aria-busy="true"' : '',
+  ].filter(Boolean);
+  return button(label, action, {
+    secondary: action === 'billing-refresh' || action === 'payment-check',
+    iconName: ['pay', 'payment-resume'].includes(action) ? 'external-link' : '',
+    attrs: controls.join(' '),
+  });
+}
+
+export function invoiceActionsAllowed(item, action, attemptId) {
+  if (!paymentReady() || !item || item.status !== 'Pendiente') return false;
+  const expected = invoicePaymentAction(item);
+  return expected.action === action && expected.attempt === attemptId;
 }
 export function invoiceActions(item) {
   const real = runtime.mode === 'phantom';

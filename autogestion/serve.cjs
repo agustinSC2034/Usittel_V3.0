@@ -9,6 +9,10 @@ http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
   let pathname;
   try { pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); } catch { res.writeHead(400); return res.end(); }
+  if (pathname === '/autogestion/api.php' && new URL(req.url, 'http://localhost').search === '?route=bootstrap') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ mode: 'demo', backend: false, authenticated: false }));
+  }
   if (pathname === '/autogestion/api/bootstrap') {
     if (new URL(req.url, 'http://localhost').search) { res.writeHead(400); return res.end(); }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });

@@ -1,4 +1,4 @@
-import {customer,runtime,planLabel,connectivityLabel} from './data.js';
+import {customer,runtime,planLabel,connectivityLabel,localDateTime,shortReference} from './data.js';
 import {formatOfferPrice,offerCta,offerVisual,serviceDisplayState} from './service-catalog.js';
 import {status,icon,button,escapeHTML as e} from './components.js';
 
@@ -24,6 +24,36 @@ function offersSection() {
   if (!offers.length) return '';
   return `<section class="service-offers" aria-labelledby="offers-title"><p class="eyebrow">Opciones para vos</p><h2 id="offers-title">Podés sumar</h2><div class="offer-options">${offers.map(o=>`<div class="commercial-option"><div><h3 class="offer-heading">${offerMark(o)}<span>${e(o.public_name)}</span></h3><p>${e(o.description)}</p><p class="offer-price">${e(formatOfferPrice(o))}</p>${o.type==='speed'?'<p class="offer-assistive">Podés solicitar una mejora de velocidad desde nuestro chat.</p>':''}</div>${offerButton(o.type,offerCta(o.type))}</div>`).join('')}</div></section>`;
 }
+const requestStates = new Map([
+  ['RECEIVED', 'Recibida'], ['PREPARING', 'En curso'], ['READY', 'Resuelta'],
+  ['REJECTED', 'Rechazada'], ['SUBMITTING', 'En verificación'], ['UNKNOWN', 'Sin confirmar'],
+]);
+
+export function requestTracking() {
+  const { serviceRequests: items, requestRefreshing: busy, requestError: error, serviceRequestsUnavailable } = runtime;
+  if (runtime.mode !== 'phantom' || (!items.length && !serviceRequestsUnavailable && !error)) return '';
+  const rows = items.map(item => {
+    const reference = shortReference(item.id);
+    const checked = localDateTime(item.checkedAt);
+    const created = localDateTime(item.createdAt);
+    const state = requestStates.get(item.state) || 'Sin confirmar';
+    const refresh = reference && !['READY','REJECTED'].includes(item.state)
+      ? `<button class="text-action" type="button" data-action="request-refresh" data-id="${e(item.id)}" ${busy ? 'disabled' : ''}>
+          ${icon('refresh-cw')}${busy === item.id ? 'Consultando…' : 'Actualizar estado'}</button>` : '';
+    return `<li class="request-row"><div><h3>${e(item.name || 'Solicitud de ayuda')}</h3>
+      <p class="field-hint">${[created, reference && 'Ref. ' + reference].filter(Boolean).map(e).join(' · ')}</p>
+      ${checked ? `<p class="field-hint">Última consulta · ${e(checked)}</p>` : ''}</div>
+      <div class="request-actions"><strong>${state}</strong>${refresh}</div></li>`;
+  }).join('');
+  const retry = serviceRequestsUnavailable
+    ? `<button type="button" class="text-action" data-action="requests-retry" ${busy ? 'disabled' : ''}>${busy === 'list' ? 'Consultando…' : 'Reintentar'}</button>` : '';
+  const warning = error || (serviceRequestsUnavailable ? 'No pudimos cargar todas las solicitudes.' : '');
+  return `<h2 id="requests-title" tabindex="-1">Mis solicitudes</h2>
+    ${warning ? `<p role="alert">${e(warning)}</p>${retry}` : ''}
+    ${rows ? `<ul class="request-list">${rows}</ul>` : ''}
+    <button type="button" class="text-action" data-action="chat" data-chat-topic="technical-support">Consultar con Soporte ${icon('arrow-right')}</button>`;
+}
+
 export function servicePage() {
   const detail=runtime.connectionDetails;
   const state=detail?.connectionState ?? customer.connectionState;
@@ -39,9 +69,10 @@ export function servicePage() {
       <p class="field-hint" role="status">${runtime.connectionRefreshing?'Consultando estado…':runtime.connectionError?e(runtime.connectionError):`${checked?'Consultado a las '+e(checked)+'. ':''}Último estado informado. Puede demorar en actualizarse.`}</p>
     </section>
   </div></section>
+  <div id="request-tracking" aria-live="polite">${requestTracking()}</div>
   ${contractedSection()}
   <section class="service-tools" aria-labelledby="tools-title"><p class="eyebrow">A tu alcance</p><h2 id="tools-title">Herramientas</h2><div class="service-tools-grid">
-  <section class="service-wifi" aria-labelledby="wifi-title"><div><span class="eyebrow">Herramientas</span><h2 id="wifi-title">Configurá tu Wi-Fi</h2><p class="muted">Cambiá el nombre y la contraseña de tus redes.</p></div><div class="wifi-actions">${button('Configurar Wi-Fi','wifi-settings',{secondary:true,iconName:'wifi'})}</div></section>
+  <section class="service-wifi" aria-labelledby="wifi-title"><div><h2 id="wifi-title">Configurá tu Wi-Fi</h2><p class="muted">Cambiá el nombre y la contraseña de tus redes.</p></div><div class="wifi-actions">${button('Configurar Wi-Fi','wifi-settings',{secondary:true,iconName:'wifi'})}</div></section>
   ${speedtestSection()}
   </div></section>
   ${offersSection()}

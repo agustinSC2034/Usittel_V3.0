@@ -3,6 +3,16 @@ const fail = (code, message) => ({ ok: false, code, message });
 const digit = (part, weights) =>
   (10 - [...part].reduce((sum, value, i) => sum + Number(value) * Number(weights[i]), 0) % 10) % 10;
 
+// A rejected keystroke leaves the displayed number and its length in sync.
+// This is input formatting only. validateDebit still checks it before consent.
+export function debitInput(method, value, previous) {
+  const length = method === 'card' ? 16 : 22;
+  const digits = value.replace(/[ -]/g, '');
+  const rejected = !/^[0-9]*$/.test(digits) || digits.length > length;
+  const displayed = rejected ? previous : digits;
+  return { displayed, rejected, length, complete: displayed.length === length };
+}
+
 export function validateDebit(method, input, issuers = {}) {
   if (typeof input !== 'string' || /[^\d -]/.test(input))
     return fail('FORMAT', 'Usá solo números, espacios o guiones.');

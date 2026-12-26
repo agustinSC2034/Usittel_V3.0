@@ -55,10 +55,34 @@ function csrf(): void {
     }
     if(($_SERVER['HTTP_SEC_FETCH_SITE']??'')==='cross-site') throw new Failure('CSRF',403);
 }
+function singlePayableInvoice(Phantom $ph,int $ida,array $first): ?string {
+    $deadline=microtime(true)+4;
+    $candidate=null;$previous=null;
+    // Bound the optional background read. Incomplete or changing history falls back to Facturas.
+    for($offset=0;$offset<1000 && microtime(true)<$deadline;$offset+=INVOICE_PAGE_SIZE) {
+        $page=$ph->invoices($ida,$offset);
+        if(!$offset && array_column($page['items'],'id')!==$first) return null;
+        foreach($page['items'] as $item) {
+            if($previous!==null && compareInvoiceIds($previous,$item['id'])<=0) return null;
+            $previous=$item['id'];
+            if($item['status']==='Pagada') continue;
+            if($offset || $candidate || $item['status']!=='Pendiente') return null;
+            $candidate=$item;
+        }
+        if(!$candidate) return null;
+        if($page['endReached']) {
+            $account=$ph->balance($ida);
+            return $account['debt']>0 && !$account['credit'] &&
+                paymentCents($candidate['amount'])===paymentCents($account['debt']) ? $candidate['id'] : null;
+        }
+    }
+    return null;
+}
 function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSource $documents=null,?SiroGateway $siro=null,?PaymentHistorySource $paymentHistory=null): never {
     startSession($c,$dir);
     $method=$_SERVER['REQUEST_METHOD'];
     $expected=['bootstrap'=>'GET','login'=>'POST','logout'=>'POST','select-service'=>'POST','overview'=>'GET','invoices'=>'GET','invoice'=>'GET','invoice-document'=>'GET','payment-history'=>'GET','payment-receipt'=>'GET','payments'=>'GET','payment-create'=>'POST','payment-reconcile'=>'POST','payment-resume'=>'POST','payment-post'=>'POST'];
+    $expected+=['direct-invoice'=>'GET','balance-check'=>'GET'];
     $expected+=['service-connection'=>'POST','speedtest-start'=>'POST'];
     $expected+=['wifi-prepare'=>'POST','wifi-change'=>'POST'];
     $expected+=['request-prepare'=>'POST','request-create'=>'POST','request-refresh'=>'POST','service-requests'=>'GET'];
@@ -226,8 +250,10 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
         $b=body();$id=$b['serviceId']??null;
         if(array_keys($b)!==['serviceId'] || !is_string($id) || !preg_match('/^[1-9][0-9]{0,9}$/D',$id)) throw new Failure('BAD_REQUEST',400);
         if(!in_array((int)$id,$ids,true)) throw new Failure('FORBIDDEN',403);
-        $_SESSION['selected_ida']=(int)$id;$_SESSION['service_revision']=bin2hex(random_bytes(16));
-        unset($_SESSION['invoice_history'],$_SESSION['wifi_challenge'],$_SESSION['request_challenge'],$_SESSION['debit_challenge']);
+        if((int)$id!==$ida) {
+            $_SESSION['selected_ida']=(int)$id;$_SESSION['service_revision']=bin2hex(random_bytes(16));
+            unset($_SESSION['invoice_history'],$_SESSION['wifi_challenge'],$_SESSION['request_challenge'],$_SESSION['debit_challenge']);
+        }
         jsonReply(['payments_enabled'=>siroServiceEnabled(siroConfig($c),$ids,(int)$id),
             'phantom_posting_enabled'=>phantomPostingServiceEnabled(phantomPostingConfig($c),$ids,(int)$id),
             'payment_history_enabled'=>paymentHistoryEnabledForSession(),
@@ -251,8 +277,10 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
         if($route==='payments') jsonReply(['items'=>$payments->list($ida,$ph->paymentInvoiceReader($ida))]);
         $b=body();$field=$route==='payment-create'?'idt':'attempt_id';
         if(array_keys($b)!==[$field] || !is_string($b[$field])) throw new Failure('BAD_REQUEST',400);
-        $payableInvoice=static function(string $idt) use($ph,$ida): array {
-            $row=authorizedInvoice($ph,$ida,$idt);
+        $payableInvoice=static function(string $idt) use($ph,$ida,$route): array {
+            // Only open() supplies an ID from a stored attempt owned by this service.
+            $row=$route==='payment-resume' && !isset($_SESSION['invoice_history']['positions'][$idt])
+                ? $ph->invoiceById($ida,$idt) : authorizedInvoice($ph,$ida,$idt);
             if(($row['Estado']??null)==='IMPAGA') {
                 // A precondition only. The amount sent to SIRO always comes from Phantom.
                 $displayed=$_SERVER['HTTP_X_DISPLAYED_CENTS']??'';
@@ -273,7 +301,27 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
         }
         if($route==='payment-resume') jsonReply($payments->open($ida,$b['attempt_id'],$payableInvoice));
         $payments->reconcile($ida,$b['attempt_id']);
-        jsonReply($payments->accreditation($ida,$b['attempt_id'],fn(string $idt)=>$ph->invoiceById($ida,$idt)));
+        $result=$payments->accreditation($ida,$b['attempt_id'],fn(string $idt)=>$ph->invoiceById($ida,$idt));
+        $position=$_SESSION['invoice_history']['positions'][$result['idt']]??null;
+        if($result['can_resume'] && ($position===null || $position>=INVOICE_PAGE_SIZE)) {
+            try {
+                $item=publicInvoice($position===null ? $ph->invoiceById($ida,$result['idt'])
+                    : authorizedInvoice($ph,$ida,$result['idt']));
+                $result['recoveryInvoice']=array_intersect_key($item,array_flip(['id','period','amount','status']));
+                $result['can_resume']=$item['status']==='Pendiente' && paymentCents($item['amount'])===paymentCents($result['amount']);
+            } catch(Failure $e) { $result['can_resume']=false; }
+        }
+        jsonReply($result);
+    }
+    if($route==='balance-check') jsonReply($ph->balance($ida));
+    if($route==='direct-invoice') {
+        // A hint only. Never extend the session's authorized pages or reserve a payment.
+        $first=$_SESSION['invoice_history']['pages'][0]??[];
+        if(count($first)!==INVOICE_PAGE_SIZE || !siroServiceEnabled(siroConfig($c),$ids,$ida)) jsonReply(['id'=>null]);
+        if(session_status()===PHP_SESSION_ACTIVE) session_write_close();
+        try { $id=singlePayableInvoice($ph,$ida,$first); }
+        catch(Failure $e) { $id=null; }
+        jsonReply(['id'=>$id]);
     }
     $documents??=new PhantomInvoiceDocuments($c);
     if(in_array($route,['invoice','invoice-document'],true)) {

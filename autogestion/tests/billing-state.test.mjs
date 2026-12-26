@@ -305,6 +305,48 @@ test('factura pagada o acreditación incierta no se anuncia en proceso', () => {
   }
 });
 
+test('SIRO confirmado con factura desconocida mantiene un solo mensaje simple al regresar', () => {
+  runtime.paymentItems = [{...attempt, accreditation_state:'UNKNOWN'}];
+  runtime.paymentFocus = { serviceId:'1', fromReturn:true, attemptId:attempt.attempt_id };
+  assert.match(home(), /1 pago confirmado/);
+  assert.match(billing(), /Pago confirmado.*1 y 2 días hábiles/);
+  assert.doesNotMatch(home() + billing(), /en acreditación|Acreditación en proceso|Verificando tu pago/);
+  assert.doesNotMatch(billing(), checkout);
+});
+
+test('el retorno de otra página solo permite reabrir la factura pendiente por el importe original', () => {
+  setupInvoices([]);
+  const pending = {...attempt, state:'PENDING',can_resume:true};
+  runtime.paymentFocus = { serviceId:'1', fromReturn:true, attemptId:attempt.attempt_id };
+  runtime.paymentItems = [pending];
+  for (const recoveryInvoice of [null,{...invoice,id:'987'},{...invoice,status:'Pagada'},{...invoice,amount:1},invoice]) {
+    pending.recoveryInvoice = recoveryInvoice;
+    assert.equal(canReopenReturned(pending), recoveryInvoice === invoice);
+  }
+});
+
+test('el acceso directo con historial parcial necesita coincidencia del servidor', () => {
+  runtime.endReached = false; runtime.nextOffset = 10;
+  for (const id of [null,'789',invoice.id]) {
+    runtime.directInvoiceId = id;
+    assert.equal(home().includes('data-home-pay'), id === invoice.id);
+  }
+  runtime.paymentItems = [attempt];
+  assert.doesNotMatch(home(), checkout);
+});
+
+test('el resumen nuevo prevalece y evita ofrecer adhesión a un suspendido', () => {
+  runtime.debitEnrollment = true;
+  runtime.connectionDetails = {connectionState:'online'};
+  applyOverview({customer:{serviceStatus:'Suspendido',connectionState:'offline'}, invoices:{items:[invoice],endReached:true,nextOffset:null},
+    account:{debt:2200,credit:0},warnings:[]});
+  assert.equal(runtime.connectionDetails,null);
+  assert.doesNotMatch(home()+billing(), /data-action="debit-open"/);
+  assert.match(billing(),/Vencimiento no informado/);
+  assert.doesNotMatch(billing(),/Vence el <\/span>No disponible/);
+  runtime.debitEnrollment = false;
+});
+
 test('credenciales erróneas y diagnóstico técnico sin contenido de la consulta',async t=>{
   const {request} = await import('../js/api.js');
   const fetch = t.mock.method(globalThis,'fetch',async()=>Response.json({}));

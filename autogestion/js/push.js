@@ -59,15 +59,17 @@ export function renderPush() {
   panel.hidden = !enabled;
   if (!enabled) return;
   const action = panel.querySelector('button');
-  action.disabled = busy || !supported() || !checked;
+  action.disabled = busy || !supported();
+  if (!checked && supported()) {
+    action.textContent = busy ? 'Consultando…' : 'Reintentar';
+    panel.querySelector('[role="status"]').textContent = message || 'Consultando notificaciones…';
+    return;
+  }
   action.textContent = active ? 'Desactivar en este dispositivo' : 'Activar en este dispositivo';
   const status = panel.querySelector('[role="status"]');
   status.textContent = message || (!supported()
     ? 'Las notificaciones no están disponibles en este navegador.'
-    : active ? 'Identificador para la prueba: ' : 'Las notificaciones están desactivadas.');
-  if (!message && active && device) {
-    for (const chunk of device.match(/.{1,16}/g)) status.append(document.createElement('wbr'), chunk);
-  }
+    : active ? 'Notificaciones activadas en este dispositivo.' : 'Las notificaciones están desactivadas.');
 }
 
 async function getSdk() {
@@ -175,7 +177,10 @@ async function syncStatus() {
       if (current === generation) { active = false; device = null; }
     }
   } catch {
-    if (current === generation) message = 'No pudimos verificar las notificaciones. Volvé a abrir el portal para reintentar.';
+    if (current === generation) {
+      checked = false;
+      message = 'No pudimos verificar las notificaciones.';
+    }
   } finally {
     if (current === generation) { busy = false; renderPush(); }
   }
@@ -212,7 +217,8 @@ document.addEventListener('click', async event => {
   }
   const fromInvitation = Boolean(event.target.closest('#push-invitation-enable'));
   if ((!fromInvitation && !event.target.closest('#push-settings button'))
-      || !enabled || busy || !checked || !supported()) return;
+      || !enabled || busy || !supported()) return;
+  if (!checked) return syncStatus();
   finishInvitation();
   const current = generation;
   busy = true;

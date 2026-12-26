@@ -20,6 +20,7 @@ export function cents(value) {
   return Number.isSafeInteger(n) && n / 100 === value ? n : null;
 }
 export function clearData() {
+  runtime.directInvoiceId = null;
   runtime.serviceRequestsUnavailable = false;
   runtime.requestRefreshing = null; runtime.requestError = '';
   runtime.serviceOptions = []; runtime.serviceRequests = [];
@@ -54,12 +55,12 @@ export async function initialize(mode) {
     runtime.servicePresentation = demo.servicePresentation; runtime.commercialOffers = demo.commercialOffers;
   }
 }
-export function applyOverview(data, { keepPages = false } = {}) {
-  // Background refreshes should not scroll a reader back to the first page.
-  // Retain the tail only when the server kept the same first-page positions.
-  const fresh = data.invoices.items;
-  const keep = keepPages && fresh.length && fresh.length < invoices.length &&
-    data.invoices.nextOffset === fresh.length && fresh.every((row, i) => row.id === invoices[i]?.id);
+export function applyOverview(data, { keepConnection = false } = {}) {
+  if (!keepConnection) {
+    runtime.connectionDetails = null;
+    runtime.connectionError = '';
+  }
+  runtime.directInvoiceId = null;
   runtime.serviceOptions = data.serviceOptions || [];
   runtime.serviceRequests = Array.isArray(data.serviceRequests) ? data.serviceRequests.filter(r => r && typeof r.id === 'string') : [];
   runtime.serviceRequestsUnavailable = data.serviceRequestsUnavailable === true ||
@@ -67,10 +68,16 @@ export function applyOverview(data, { keepPages = false } = {}) {
   runtime.servicePresentation = data.servicePresentation && typeof data.servicePresentation === 'object' ? data.servicePresentation : null;
   runtime.commercialOffers = Array.isArray(data.commercialOffers) ? data.commercialOffers : [];
   customer = { ...emptyCustomer(), ...data.customer };
-  invoices = keep ? [...fresh, ...invoices.slice(fresh.length)] : fresh;
+  invoices = data.invoices.items;
   debt = data.account.debt; credit = data.account.credit; nextDue = data.nextDue;
   runtime.warnings = data.warnings;
-  if (!keep) { runtime.nextOffset = data.invoices.nextOffset; runtime.endReached = data.invoices.endReached === true; }
+  runtime.nextOffset = data.invoices.nextOffset;
+  runtime.endReached = data.invoices.endReached === true;
+}
+export function updateBalance(account) {
+  if (!Number.isFinite(account?.debt) || !Number.isFinite(account.credit)) return;
+  debt = account.debt;
+  credit = account.credit;
 }
 export function appendInvoices(data) {
   const ids = new Set(invoices.map(i=>i.id));

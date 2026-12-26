@@ -12,7 +12,7 @@ const labStates = { pending: 'Prueba en revisión', active: 'Simulación aprobad
 const demo = createDebitDemo(globalThis.location?.search);
 
 export function debitBanner() {
-  if (!enabled()) return '';
+  if (!enabled() || customer.serviceStatus?.trim().toLowerCase() === 'suspendido') return '';
   const state = lab() && demo.read();
   const states = lab() && demo.controls ? labStates : customerStates;
   const prefix = lab() && demo.controls ? `Prueba · ID ${demo.id} · ` : '';

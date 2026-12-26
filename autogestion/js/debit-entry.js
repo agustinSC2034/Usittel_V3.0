@@ -51,7 +51,7 @@ function result({ state, type, last, date, cancelNonce }) {
     show('<p class="debit-title">¿Querés dar de baja el débito automático?</p>' +
       '<p class="debit-note">' + e(service.textContent + ' · ' + detail) + '</p>' +
       button('Mantener el débito', 'keep') + button('Confirmar baja', 'confirm-cancel'));
-    panel.querySelector('#keep').onclick = load;
+    panel.querySelector('#keep').onclick = () => result({ state, type, last, date, cancelNonce });
     panel.querySelector('#confirm-cancel').onclick = async () => {
       if (busy) return;
       lock(true);
@@ -200,7 +200,9 @@ async function load() {
       else show('<p>La adhesión todavía no está disponible para este servicio.</p>');
     }
   } catch (err) {
-    if (!staleValidation(err)) result({});
+    if (err.code === 'DEBIT_SERVICE') {
+      show('<p>El débito automático requiere un servicio activo.</p><a class="debit-link" href="./#/soporte">Ir a Soporte</a>');
+    } else if (!staleValidation(err)) result({});
   } finally { lock(false); }
 }
 

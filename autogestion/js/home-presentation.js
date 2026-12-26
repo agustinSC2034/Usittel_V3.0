@@ -22,7 +22,10 @@ export function invoiceSummary(invoices, endReached) {
   const checking = status.filter(s => s === 'En verificación').length;
   const parts = [];
   if (pending) parts.push((endReached ? '' : 'Al menos ') + pending + (pending === 1 ? ' factura pendiente.' : ' facturas pendientes.'));
-  if (confirmed) parts.push(confirmed + (confirmed === 1 ? ' pago en acreditación.' : ' pagos en acreditación.'));
+  const waiting = invoices.filter((item, i) => status[i] === 'Pago confirmado' &&
+    runtime.paymentItems.some(a => a.idt === item.id && a.state === 'CONFIRMED' && a.accreditation_state === 'WAITING')).length;
+  if (waiting) parts.push(waiting + (waiting === 1 ? ' pago en acreditación.' : ' pagos en acreditación.'));
+  if (confirmed > waiting) parts.push((confirmed - waiting) + (confirmed - waiting === 1 ? ' pago confirmado.' : ' pagos confirmados.'));
   if (checking) parts.push(checking + (checking === 1 ? ' pago en verificación.' : ' pagos en verificación.'));
   return { pending, confirmed, checking, text: parts.join(' ') };
 }

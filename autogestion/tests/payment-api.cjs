@@ -6,6 +6,17 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   const u=jar();const signedIn=await login(u);await u.call('invoices');
   check('login de servicio único habilita SIRO configurado',()=>assert.equal(signedIn.data.payments_enabled,true));
   check('login mantiene imputación deshabilitada por configuración',()=>assert.equal(signedIn.data.phantom_posting_enabled,false));
+  for(const [name,expected] of [['history-single','1000'],['history-two',null]]) {
+    scenario(name);await u.call('overview');
+    const hint=await u.call('direct-invoice');
+    const hidden=await u.call('invoice?id=990');
+    check(name+' verifica todas las páginas sin habilitar detalles no cargados',()=>{
+      assert.equal(hint.status,200);assert.deepEqual(hint.data,{id:expected});assert.equal(hidden.status,404);
+    });
+  }
+  scenario('normal');await u.call('overview');
+  const balance=await u.call('balance-check');
+  check('reconsulta de saldo sin restar el pago',()=>assert.equal(balance.data.debt,12500.75));
   const restored=await u.call('bootstrap');check('bootstrap conserva habilitación SIRO',()=>assert.equal(restored.data.payments_enabled,true));
   for(const b of [{idt:'123',Importe:1},{idt:'123',IDA:5},{idt:'123',URL_OK:'https://evil.invalid'},{idt:123}]) {
     const r=await u.call('payment-create',b);check('pago rechaza campos/control cliente',()=>assert.equal(r.status,400));
@@ -86,6 +97,11 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   await multi.call('invoices');
   r=await multi.call('payment-create',{idt:'500'});check('factura de servicio propio pero no seleccionado rechazada',()=>assert.equal(r.status,404));
   const staleRevision=multi.serviceRevision;
+  const same=await multi.call('select-service',{serviceId:'1'});
+  const stillLoaded=await multi.call('invoice?id=100',undefined,{headers:{'X-Service-Revision':staleRevision}});
+  check('volver a elegir el mismo contrato conserva revisión e historial',()=>{
+    assert.equal(same.data.serviceRevision,staleRevision);assert.equal(stillLoaded.status,200);
+  });
   r=await multi.call('select-service',{serviceId:'5'});
   check('cambio de servicio recalcula pagos e imputación',()=>{assert.equal(r.status,200);assert.equal(r.data.payments_enabled,true);assert.equal(r.data.phantom_posting_enabled,false);assert.equal(r.data.selectedServiceId,'5');});
   r=await multi.call('payment-create',{idt:'500'},{headers:{'X-Service-Revision':staleRevision}});
@@ -144,5 +160,22 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
   r=await multi.call('select-service',{serviceId:'1'});check('volver al contrato inicial mantiene habilitación',()=>{assert.equal(r.data.payments_enabled,true);assert.equal(r.data.phantom_posting_enabled,false);});
   r=await multi.call('payments');check('intento de B no aparece en A',()=>{assert.equal(r.status,200);assert.ok(r.data.items.every(a=>a.idt!=='500'));});
   await multi.call('logout',{});
+  fs.unlinkSync(path.join(dir,'phantom-posted'));
+  fs.writeFileSync(path.join(dir,'payment-invoice-total'),'12500.75');
+  clearRate();scenario('history-many');
+  const original=jar();await login(original);await original.call('overview');await original.call('invoices?offset=10');
+  const started=await original.call('payment-create',{idt:'990'},displayed(1250075));
+  check('pago simulado de página dos',()=>assert.equal(started.status,200));
+  await original.call('logout',{});
+  clearRate();const retry=jar();await login(retry);await retry.call('overview');
+  const attempt={attempt_id:started.data.attempt_id};
+  const checked=await retry.call('payment-reconcile',attempt);
+  const resumed=await retry.call('payment-resume',attempt,displayed(1250075));
+  check('tras ingresar de nuevo se retoma el mismo intento sin cargar la segunda página',()=>{
+    assert.equal(checked.data.recoveryInvoice.id,'990');assert.equal(checked.data.recoveryInvoice.status,'Pendiente');
+    assert.equal(resumed.status,200);assert.ok(resumed.data.checkout_url);
+    assert.equal(resumed.data.attempt_id,attempt.attempt_id);assert.equal(resumed.data.checkout_url,started.data.checkout_url);
+  });
+  await retry.call('logout',{});
   fs.writeFileSync(config,settings());scenario('normal');
 };

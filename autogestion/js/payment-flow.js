@@ -34,7 +34,7 @@ export async function resolvePaymentFlow(items, { reconcile = true, targetAttemp
   const target = targetAttemptId
     ? updated.find(item => item.attempt_id === targetAttemptId)
     : updated.find(item => !['CONFIRMED', 'CANCELLED', 'REJECTED'].includes(item.state));
-  if (reconcile && target && isCurrent()) {
+  if (reconcile && target && target.state !== 'CONFIRMED' && isCurrent()) {
     const result = await request('payment-reconcile', { attempt_id: target.attempt_id });
     if (!validPaymentAttempt(result) || result.attempt_id !== target.attempt_id || result.idt !== target.idt || result.amount !== target.amount) throw new Error('No pudimos verificar el intento de pago.');
     if (isCurrent()) { updated[updated.indexOf(target)] = result; onUpdate([...updated]); }

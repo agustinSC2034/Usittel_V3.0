@@ -26,6 +26,7 @@ const assert=require('node:assert/strict');
  runtime.paymentItems=[attempt('CONFIRMED',{phantom_payment_posted:true,phantom_posting_state:'POSTED'})];
  assert.equal(invoiceVisibleStatus({id:'123',status:'Pendiente'}).label,'Pago confirmado');assert.match(paymentStatusBanner(),/Pago confirmado/);count++;
  const invoice={id:'123',status:'Pendiente',amount:121};
+ applyOverview({customer:{},invoices:{items:[invoice],nextOffset:null,endReached:true},account:{debt:121,credit:0},warnings:[]});
  runtime.paymentItems=[attempt('PENDING',{can_resume:true})];
  runtime.paymentFocus={attemptId:id,serviceId:'1',fromReturn:true,checking:true};
  assert.match(paymentStatusBanner(),/Verificando tu pago/);
@@ -65,6 +66,14 @@ const assert=require('node:assert/strict');
  assert.equal(invoiceVisibleStatus(invoice).label,'Pago confirmado');
  assert.match(paymentStatusBanner(),/Pago confirmado/);
  count++;
+ for(const state of ['WAITING','UNKNOWN','SETTLED']) {
+   runtime.paymentItems=[attempt('CONFIRMED',{accreditation_state:state})];
+   await resolvePaymentFlow(runtime.paymentItems,{targetAttemptId:id,request:()=>assert.fail('No volver a consultar un pago confirmado')});
+   assert.match(paymentStatusBanner(), /Pago confirmado/);
+   assert.match(paymentStatusBanner(), state==='SETTLED' ? /ya figura pagada/ : /1 y 2 días hábiles/);
+   assert.doesNotMatch(paymentStatusBanner(),/Verificando|Volver a SIRO|No pudimos/);
+   count++;
+ }
  runtime.selectedServiceId='2';assert.equal(paymentStatusBanner(),'');count++;
  applyOverview({customer:{},invoices:{items:[],nextOffset:null,endReached:true},account:{debt:121,credit:2.35},warnings:[]});
  const data=await import('../js/data.js');assert.equal(data.debt,121);assert.equal(data.credit,2.35);count++;

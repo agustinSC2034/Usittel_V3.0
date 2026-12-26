@@ -11,9 +11,9 @@ function attentionButton() {
 export function login() {
   return `<header class="login-header">${logo()}</header><main id="main" class="login-main"><h1 tabindex="-1">Mi USITTEL</h1><form id="login-form">${input('Usuario', 'username', { value: runtime.mode === 'demo' ? 'agustin.demo' : '', autocomplete: 'username' })}${input('Contraseña', 'password', { type: 'password', value: runtime.mode === 'demo' ? 'usittel-demo' : '', autocomplete: 'current-password' })}${button('Ingresar', '', { type: 'submit' })}${runtime.mode === 'demo' ? '<p class="login-note">Acceso de demostración. Usá los datos precargados.</p>' : ''}</form><section class="attention-login-help" aria-label="Ayuda para ingresar"><p>Tu usuario y contraseña están en tu factura de USITTEL.</p><button type="button" class="recovery-link" data-action="show-login-help" aria-haspopup="dialog">Ver dónde encontrarlos</button><p class="login-contact">¿No los encontrás? <button type="button" class="login-contact-action" data-action="chat" data-chat-topic="access-help">Contactanos</button></p></section></main>`;
 }
-export function directInvoice() {
+export function directCandidate() {
   // Only bypass the list when it is complete and the whole debt is unambiguous.
-  if (runtime.mode !== 'phantom' || !paymentReady() || !runtime.endReached || runtime.nextOffset !== null ||
+  if (runtime.mode !== 'phantom' || !paymentReady() ||
       runtime.warnings.length || !runtime.selectedServiceId || runtime.servicesUnavailable || credit > 0 ||
       runtime.paymentItems.some(a => !['CANCELLED','REJECTED'].includes(a.state) &&
         !(a.state === 'CONFIRMED' && a.accreditation_state === 'SETTLED'))) return null;
@@ -23,6 +23,10 @@ export function directInvoice() {
     invoiceActionsAllowed(item, 'pay') ? item : null;
 }
 
+export function directInvoice() {
+  const item = directCandidate();
+  return (runtime.endReached && runtime.nextOffset === null) || runtime.directInvoiceId === item?.id ? item : null;
+}
 export function home() {
   const connection = homeConnection(customer, runtime.connectionDetails);
   const account = homeAccount(invoices, debt, runtime.warnings, runtime.endReached);
@@ -44,13 +48,15 @@ export function billing() {
   const movementsAvailable = runtime.paymentsEnabled || runtime.paymentHistoryEnabled || runtime.paymentHistoryUnavailable;
   const movements = movementsAvailable && runtime.billingView === 'movements';
   const summary = invoiceSummary(invoices, runtime.endReached);
-  const unpostedConfirmed = runtime.paymentItems.some(a => a.state === 'CONFIRMED' && a.accreditation_state === 'WAITING' &&
+  const focusedSuccess = runtime.paymentFocus?.fromReturn && runtime.paymentItems.some(a =>
+    a.attempt_id === runtime.paymentFocus.attemptId && a.state === 'CONFIRMED');
+  const unpostedConfirmed = !focusedSuccess && runtime.paymentItems.some(a => a.state === 'CONFIRMED' && a.accreditation_state === 'WAITING' &&
     !invoices.some(i => i.id === a.idt && i.status === 'Pagada'));
   const canPay = paymentReady() && invoices.some(item => ['pay','payment-resume'].includes(invoicePaymentAction(item).action));
   const tabs = movementsAvailable ? `<div class="billing-tabs" role="tablist" aria-label="Facturación"><button type="button" id="billing-tab-invoices" role="tab" aria-selected="${!movements}" aria-controls="billing-panel-invoices" data-action="billing-tab" data-view="invoices">Facturas</button><button type="button" id="billing-tab-movements" role="tab" aria-selected="${movements}" aria-controls="billing-panel-movements" data-action="billing-tab" data-view="movements">Movimientos</button></div>` : '';
-  const invoiceContent = `<section id="billing-panel-invoices" role="tabpanel" aria-labelledby="billing-tab-invoices"><section class="debt-strip" aria-label="Resumen de deuda"><p>${credit > 0 ? 'Saldo a favor' : 'Deuda total'}</p><p class="amount">${money(credit > 0 ? credit : debt)}</p>${summary.confirmed || summary.checking ? `<p class="billing-breakdown">${e(summary.text)}</p>` : ''}${unpostedConfirmed ? '<p class="field-hint">Tu saldo puede tardar en reflejar pagos recientes.</p>' : ''}</section>${invoiceTable(invoices, true)}${runtime.nextOffset !== null ? button(runtime.invoicesLoading ? 'Cargando…' : 'Cargar más', 'more-invoices', { secondary: true, attrs: runtime.invoicesLoading || runtime.billingRefreshing ? 'disabled' : '' }) : ''}${canPay ? `<p class="billing-note">${icon('external-link')} Al elegir Pagar, vas al portal de SIRO, nuestro proveedor de pagos. Si ya pagaste, consultá Movimientos antes de volver a intentar.</p>` : ''}</section>`;
+  const invoiceContent = `<section id="billing-panel-invoices" role="tabpanel" aria-labelledby="billing-tab-invoices"><section class="debt-strip" aria-label="Resumen de deuda"><p>${credit > 0 ? 'Saldo a favor' : 'Deuda total'}</p><p class="amount">${money(credit > 0 ? credit : debt)}</p>${(!focusedSuccess && summary.confirmed) || summary.checking ? `<p class="billing-breakdown">${e(summary.text)}</p>` : ''}${unpostedConfirmed ? '<p class="field-hint">Tu saldo puede tardar en reflejar pagos recientes.</p>' : ''}</section>${invoiceTable(invoices, true, debitBanner())}${runtime.nextOffset !== null ? button(runtime.invoicesLoading ? 'Cargando…' : 'Cargar más', 'more-invoices', { secondary: true, attrs: runtime.invoicesLoading || runtime.billingRefreshing ? 'disabled' : '' }) : ''}${canPay ? `<p class="billing-note">${icon('external-link')} Al elegir Pagar, vas al portal de SIRO, nuestro proveedor de pagos. Si ya pagaste, consultá Movimientos antes de volver a intentar.</p>` : ''}</section>`;
   const movementContent = `<section id="billing-panel-movements" role="tabpanel" aria-labelledby="billing-tab-movements">${paymentPanel()}</section>`;
-  return `<div class="billing-heading"><div><h1 tabindex="-1">Facturas</h1></div>${runtime.mode === 'phantom' ? `<button type="button" class="billing-refresh" data-action="billing-refresh" aria-label="Actualizar facturas y movimientos" title="Actualizar" ${runtime.billingRefreshing || runtime.invoicesLoading ? 'disabled aria-busy="true"' : ''}>${icon('refresh-cw')}</button>` : ''}</div>${tabs}${movements ? (runtime.returnAttempt ? paymentStatusBanner() : '') + movementContent : paymentStatusBanner() + debitBanner() + invoiceContent}`;
+  return `<div class="billing-heading"><div><h1 tabindex="-1">Facturas</h1></div>${runtime.mode === 'phantom' ? `<button type="button" class="billing-refresh" data-action="billing-refresh" aria-label="Actualizar facturas y movimientos" title="Actualizar" ${runtime.billingRefreshing || runtime.invoicesLoading ? 'disabled aria-busy="true"' : ''}>${icon('refresh-cw')}</button>` : ''}</div>${tabs}${movements ? (runtime.returnAttempt ? paymentStatusBanner() : '') + movementContent : paymentStatusBanner() + invoiceContent}`;
 }
 export function service() { return servicePage(); }
 export function support() {

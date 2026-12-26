@@ -634,6 +634,9 @@
   /* Inicio already has a support shortcut. Keep the floating close control when chat is open. */
   #app:has(.home-actions) ~ .portal-chat-toggle:not(.is-open) { display:none; }
 }
+@media(max-width:900px) and (max-height:650px) {
+  #app:has(.attention-login-help) ~ .portal-chat-toggle:not(.is-open) { display:none; }
+}
 @media(max-width:480px) {
   .billing-help .button { width:100%; }
   .billing-help { justify-content:space-around; }

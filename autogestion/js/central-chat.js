@@ -70,9 +70,13 @@ export class CentralChatAdapter {
       await Promise.race([this.ready, new Promise((_,reject) => { timer = setTimeout(() => reject(new Error('Central mount timeout')), 12000); })]);
     } finally { clearTimeout(timer); }
   }
-  async open(topic) {
+  async open(topic, stillRequested = () => true) {
     const request = ++this.operation;
-    const current = () => !this.disposed && request === this.operation;
+    const current = () => !this.disposed && request === this.operation && stillRequested();
+    const cancelOpening = async () => {
+      if (!this.disposed && request === this.operation && !stillRequested()) await this.close();
+      return false;
+    };
     try {
       await this.waitForMount();
       if (!current()) return false;
@@ -85,9 +89,9 @@ export class CentralChatAdapter {
         markAuthenticated(false);
       }
       await this.element.show();
-      if (!current()) return false;
+      if (!current()) return cancelOpening();
       await this.element.maximize();
-      if (!current()) return false;
+      if (!current()) return cancelOpening();
       const prefill = Object.hasOwn(PREFILL_BY_TOPIC, topic) ? PREFILL_BY_TOPIC[topic] : null;
       updatePortalLauncher(true);
       if (prefill && typeof this.element.prefill === 'function') {
@@ -154,6 +158,7 @@ async function loadEntry() {
   finally { clearTimeout(timer); }
   return anonymous();
 }
+export function cancelPendingChat() { ++operation; }
 export async function openCentralChat(topic) {
   if (suspended) return false;
   const version = generation, request = ++operation;
@@ -161,7 +166,7 @@ export async function openCentralChat(topic) {
   if (version !== generation || request !== operation) return false;
   const adapter = await initializeCentralChat(entry);
   if (version !== generation || request !== operation) return false;
-  return adapter ? adapter.open(topic) : false;
+  return adapter ? adapter.open(topic, () => version === generation && request === operation) : false;
 }
 export async function closeCentralChat() {
   ++operation;

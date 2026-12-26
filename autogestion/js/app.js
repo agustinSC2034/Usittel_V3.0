@@ -1,11 +1,11 @@
 import { requestTracking } from './service-view.js';
 import { openDebit } from './debit.js';
 import { request, invoicePdf, paymentReceiptPdf } from './api.js';
-import { customer, invoices, ticket, money, cents, runtime, initialize, clearData, applyOverview, appendInvoices, planLabel, addressLabel } from './data.js';
+import { customer, invoices, ticket, money, cents, debt, updateBalance, runtime, initialize, clearData, applyOverview, appendInvoices, planLabel, addressLabel } from './data.js';
 import { shell, contractLabel, routes, status, icon, button, input, invoicePayButton, invoiceVisibleStatus, invoiceActionsAllowed, invoiceAlreadyPaid, operationAlert, escapeHTML as e } from './components.js';
-import { login, home, directInvoice, billing, service, support, account } from './views.js';
+import { login, home, directInvoice, directCandidate, billing, service, support, account } from './views.js';
 import { downloadDocument } from './documents.js';
-import { configureCentralChatIdentity, resetCentralChatIdentity, openCentralChat, closeCentralChat } from './central-chat.js?v=20261105-mi-chat-profile';
+import { configureCentralChatIdentity, resetCentralChatIdentity, openCentralChat, closeCentralChat, cancelPendingChat } from './central-chat.js?v=20261105-mi-chat-profile';
 import { WIFI_SSID_PREFIX, validateWifiSsid, validateWifiPassword } from './wifi-input.js';
 import { canReopenReturned } from './payment-view.js';
 import { paymentReturnAttempt, resolvePaymentFlow, validPaymentAttempt, readReturns, saveReturns, pendingReturn } from './payment-flow.js';
@@ -18,7 +18,8 @@ const githubPagesDemo = location.hostname.endsWith('.github.io');
 const views = { inicio: home, facturas: billing, servicio: service, soporte: support, cuenta: account };
 const entryUrl = new URL(location.href);
 const pushRoute = entryUrl.searchParams.get('notificacion');
-let notificationRoute = ['inicio', 'facturas', 'servicio', 'cuenta'].includes(pushRoute) ? pushRoute : null;
+let notificationRoute = ['inicio', 'facturas', 'servicio', 'cuenta'].includes(pushRoute) ? pushRoute :
+  ['#/servicio', '#/soporte', '#/cuenta'].includes(entryUrl.hash) ? entryUrl.hash.slice(2) : null;
 if (entryUrl.searchParams.has('notificacion')) {
   entryUrl.searchParams.delete('notificacion');
   history.replaceState(history.state, '', entryUrl);
@@ -57,6 +58,7 @@ function applyServices(data) {
 }
 let dataGeneration = 0;
 let wifiPreparation = null;
+let connectionRevision = 0;
 const readDelays = new Map();
 function readKey(action) {
   return action === 'connection-refresh' ? action + ':' + runtime.selectedServiceId : action;
@@ -147,7 +149,11 @@ function render() {
   else if (route === 'login' || !views[route]) route = 'inicio';
   if (location.hash !== `#/${route}`) history.replaceState(null, '', `#/${route}`);
   const changed = activeRoute !== route;
-  if (changed) ++dialogIntent;
+  if (changed) {
+    ++dialogIntent;
+    cancelPendingChat();
+    if (route === 'facturas' && runtime.billingView === 'movements') runtime.movementPage = 0;
+  }
   activeRoute = route;
   if (changed && route === 'facturas' && runtime.paymentFocus?.fromReturn) schedulePaymentCheck();
   const otherWarnings = runtime.warnings.some(code => code !== 'ACCOUNT_RECONCILIATION');
@@ -158,6 +164,7 @@ function render() {
   const content = runtime.loading ? '<h1 tabindex="-1">Cargando tu información…</h1><p role="status">Un momento, por favor.</p>' : runtime.error ? `<h1 tabindex="-1">Información no disponible</h1><p role="alert">${e(runtime.error)}</p><div class="dialog-actions">${button('Volver a intentar', 'retry')}${button('Cerrar sesión', 'logout', { secondary: true })}</div>` : notice + views[route]?.();
   app.innerHTML = route === 'login' ? login() : shell(route, content);
   renderPush();
+  if (route === 'inicio' && !runtime.loading && !runtime.error) void checkDirectInvoice();
   applyReadDelays();
   if (runtime.mode === 'phantom') {
     app.querySelectorAll('[data-action]').forEach(control => {
@@ -179,14 +186,20 @@ function render() {
 function getInvoice(id) { return invoices.find(item => item.id === id); }
 function invoiceDetail(item) {
   const visible = invoiceVisibleStatus(item);
-  return `<div class="document-summary"><h3>${e(item.period)}</h3><p class="amount">${money(item.amount)}</p>${status(visible.label)}${visible.hint ? `<p class="field-hint">${e(visible.hint)}</p>` : ''}</div><dl class="dialog-details"><div><dt>Comprobante</dt><dd>${e(item.number)}</dd></div><div><dt>Tipo</dt><dd>${e(item.type)}</dd></div><div><dt>Primer vencimiento</dt><dd>${e(item.due)}</dd></div><div><dt>Segundo vencimiento</dt><dd>${e(item.secondDue)}</dd></div></dl><p class="field-hint">Importe total de la factura. El saldo de tu cuenta se muestra en Facturas.</p><div class="dialog-actions">${item.status === 'Pendiente' && visible.label !== 'Pagada' ? invoicePayButton(item) : ''}${button('Descargar factura','download-invoice',{secondary:true,attrs:`data-id="${e(item.id)}" ${item.downloadAvailable ? '' : 'disabled'}`})}</div>`;
+  return `<div class="document-summary"><h3>${e(item.period)}</h3><p class="amount">${money(item.amount)}</p>${status(visible.label)}${visible.hint ? `<p class="field-hint">${e(visible.hint)}</p>` : ''}</div><dl class="dialog-details">${[['Comprobante', item.number], ['Tipo', item.type], ['Primer vencimiento', item.due], ['Segundo vencimiento', item.secondDue]].filter(([, value]) => value != null && String(value).trim()).map(([key, value]) => `<div><dt>${key}</dt><dd>${e(value)}</dd></div>`).join('')}</dl><p class="field-hint">Importe total de la factura. El saldo de tu cuenta se muestra en Facturas.</p><div class="dialog-actions">${item.status === 'Pendiente' && visible.label !== 'Pagada' ? invoicePayButton(item) : ''}${button('Descargar factura','download-invoice',{secondary:true,attrs:`data-id="${e(item.id)}" ${item.downloadAvailable ? '' : 'disabled'}`})}</div>`;
 }
 
 // A payment response may arrive while an invoice or an unrelated form is open.
 // Update the invoice in place. Never discard an unfinished Wi-Fi form.
 function paintBilling() {
   if (!authenticated || !['inicio', 'facturas'].includes(activeRoute)) return;
-  if (!dialog.open) return render();
+  checkSettledBalance();
+  if (!dialog.open) {
+    const tab = document.activeElement?.closest('.billing-tabs [role="tab"]')?.id;
+    render();
+    if (tab) document.getElementById(tab)?.focus({ preventScroll: true });
+    return;
+  }
   const item = getInvoice(dialog.dataset.invoiceId);
   const content = dialog.querySelector('#invoice-content');
   repaintOnClose = true;
@@ -371,18 +384,19 @@ document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action]');
   if (!target || target.disabled) return;
   const action = target.dataset.action;
+  const originRoute = activeRoute;
   if (action === 'debit-open') return openDebit(dialog, openDialog);
   if (action === 'show-requests') return showRequests();
   if (action === 'request-refresh') return refreshRequest(target.dataset.id);
   if (action === 'requests-retry') return refreshRequest(null);
   if (action === 'chat-launcher') {
     const success = target.getAttribute('aria-expanded') === 'true' ? await closeCentralChat() : await openCentralChat();
-    if (!success) toast('El chat no está disponible en este momento. Volvé a intentar más tarde.');
+    if (!success && activeRoute === originRoute) toast('El chat no está disponible en este momento. Volvé a intentar más tarde.');
     return;
   }
   if (action === 'chat' || action === 'sales') {
     if (dialog.open) dialog.close();
-    if (!await openCentralChat(target.dataset.chatTopic)) toast('El chat no está disponible en este momento. Volvé a intentar más tarde.');
+    if (!await openCentralChat(target.dataset.chatTopic) && activeRoute === originRoute) toast('El chat no está disponible en este momento. Volvé a intentar más tarde.');
     return;
   }
   if (action === 'show-login-help') {
@@ -394,7 +408,7 @@ document.addEventListener('click', async event => {
     if(runtime.connectionRefreshing || readDelays.has(readKey(action)))return;
     if(runtime.mode!=='phantom')return toast('Vista de demostración: no consulta un equipo real.');
     delayRead(action, 10000);
-    const generation=dataGeneration;runtime.connectionRefreshing=true;runtime.connectionError='';render();
+    const generation=dataGeneration;++connectionRevision;runtime.connectionRefreshing=true;runtime.connectionError='';render();
     try { const result=await request('service-connection',{});if(generation===dataGeneration&&authenticated)runtime.connectionDetails=result; }
     catch(error) {if(generation===dataGeneration && error.code!=='SERVICE_RATE_LIMIT'){runtime.connectionError='No pudimos actualizar el estado. El dato anterior puede estar desactualizado.';await handleError(error);}}
     finally {
@@ -412,13 +426,25 @@ document.addEventListener('click', async event => {
     try {
       // Reopening an unsubmitted form within the server's read interval needs no second call.
       if (wifiPreparation?.generation !== dataGeneration || wifiPreparation.until <= Date.now()) {
-        wifiPreparation = { generation: dataGeneration, until: Date.now() + 10000, promise: request('wifi-prepare', {}) };
+        const pending = { generation: dataGeneration, until: Infinity, promise: request('wifi-prepare', {}) };
+        wifiPreparation = pending;
+        pending.promise.then(() => { pending.until = Date.now() + 10000; }, () => {
+          if (wifiPreparation === pending) wifiPreparation = null;
+        });
       }
       const preparation = await wifiPreparation.promise;
       if(!current())return;
+      clearTimeout(toastTimer);
+      toastElement.classList.remove('visible');
+      toastElement.textContent = '';
       openDialog('Configurar Wi-Fi',wifiForm(preparation.requestId,preparation.dualBand===true));
     } catch(error) {
       if (current()) {
+        if (error.code === 'WIFI_UNAVAILABLE') {
+          openDialog('Configurar Wi-Fi', '<p>Este equipo necesita asistencia para cambiar el Wi-Fi.</p>' +
+            button('Consultar con Soporte', 'chat', { attrs: 'data-chat-topic="technical-support"' }));
+          return;
+        }
         if (dialog.open && !isSessionError(error)) dialog.close();
         await handleError(error);
       }
@@ -433,6 +459,7 @@ document.addEventListener('click', async event => {
   }
   if (action === 'select-service') {
     if (serviceBusy || openingCheckout) return;
+    if (target.dataset.id === String(runtime.selectedServiceId)) return dialog.close();
     // An unmatched SIRO return can belong to a different service. Keep looking
     // only in the service the customer explicitly chooses.
     history.replaceState({ ...history.state, paymentReturn: runtime.returnAttempt }, '');
@@ -468,6 +495,11 @@ document.addEventListener('click', async event => {
   if (action === 'billing-refresh') return updateBilling(true);
   if (action === 'billing-tab') {
     if (!['invoices', 'movements'].includes(target.dataset.view)) return;
+    if (runtime.billingView !== target.dataset.view) {
+      ++dialogIntent;
+      cancelPendingChat();
+      if (target.dataset.view === 'movements') runtime.movementPage = 0;
+    }
     runtime.billingView = target.dataset.view;
     render();
     if (runtime.billingView === 'movements') void loadPaymentHistory();
@@ -715,7 +747,8 @@ document.addEventListener('submit', async event => {
           needsBootstrap = false;
           if (info.authenticated) return boot();
         }
-        const session = await request('login', { username: data.get('username'), password: data.get('password') });
+        const username = data.get('username');
+        const session = await request('login', { username: /^\d+$/.test(username.trim()) ? username.trim() : username, password: data.get('password') });
         if (generation !== dataGeneration) return;
         applyServices(session);
         setPushEnabled(session.push_enabled, toast);
@@ -749,6 +782,7 @@ document.addEventListener('submit', async event => {
   }
 });
 function clearSession(historyLogin = false) {
+  notificationRoute = null;
   ++dataGeneration; ++paymentRefresh;
   clearTimeout(retryTimer);
   clearTimeout(toastTimer);
@@ -785,6 +819,7 @@ async function handleError(error) {
     ? 'El cambio de Wi-Fi todavía no está habilitado para este equipo. Contactanos para recibir ayuda.'
     : error.message;
   if (error.status === 401 && activeRoute === 'facturas') resumeBilling = true;
+  if (error.status === 401 && ['servicio','soporte','cuenta'].includes(activeRoute)) notificationRoute = activeRoute;
   // Reload session metadata only. Never replay a payment after a stale session.
   if (error.code === 'SERVICE_CHANGED' || error.code === 'CSRF') {
     ++dataGeneration;
@@ -833,12 +868,67 @@ async function updateBilling(keepPages = false) {
   finally { paymentBusy = false; runtime.billingRefreshing = false; paintBilling(); }
 }
 async function refreshOverviewSnapshot(generation, keepPages) {
+  const connectionAtStart = connectionRevision;
+  const target = keepPages ? invoices.length : 0;
   const overview = await request('overview');
-  if (generation === dataGeneration && authenticated) {
-    applyOverview(overview, { keepPages });
-    if (dialog.open && dialog.dataset.invoiceId && !getInvoice(dialog.dataset.invoiceId)) dialog.close();
-    paintBilling();
+  const current = () => generation === dataGeneration && authenticated;
+  let page = overview.invoices;
+  let restarted = false;
+  let failure;
+  while (current() && page.items.length < target && page.nextOffset === page.items.length && page.nextOffset > 0) {
+    try {
+      const next = await request(`invoices?offset=${page.nextOffset}`);
+      if (next.offset !== page.nextOffset || !Array.isArray(next.items)) throw new Error('No pudimos actualizar el historial.');
+      page = { ...next, items: [...page.items, ...next.items] };
+    } catch (error) {
+      if (isSessionError(error)) throw error;
+      if (!restarted && ['INVOICE_HISTORY_CHANGED','INVOICE_PAGE_SEQUENCE'].includes(error.code) && current()) {
+        restarted = true;
+        try { page = await request('invoices?offset=0'); continue; }
+        catch (retryError) { if (isSessionError(retryError)) throw retryError; failure = retryError; }
+      }
+      failure ||= error;
+      break;
+    }
   }
+  if (!current()) return;
+  // Commit a single snapshot, even if a later page failed.
+  applyOverview({ ...overview, invoices: page }, { keepConnection: connectionAtStart !== connectionRevision });
+  if (dialog.open && dialog.dataset.invoiceId && !getInvoice(dialog.dataset.invoiceId)) dialog.close();
+  paintBilling();
+  if (failure) throw failure;
+}
+
+// Background hints never change the accounting balance locally or start a checkout.
+let checkedHistory;
+async function checkDirectInvoice() {
+  if (runtime.endReached || !runtime.nextOffset || checkedHistory === invoices || !directCandidate()) return;
+  const snapshot = checkedHistory = invoices;
+  try {
+    const result = await request('direct-invoice');
+    if (snapshot !== invoices || !authenticated || !result.id || result.id !== directCandidate()?.id) return;
+    runtime.directInvoiceId = result.id;
+    if (activeRoute === 'inicio') paintBilling();
+  } catch { /* Ver facturas stays available. */ }
+}
+let lastBalanceCheck;
+function checkSettledBalance() {
+  if (runtime.billingRefreshing || !runtime.endReached || invoices.length !== 1 || !(debt > 0)) return;
+  const settled = runtime.paymentItems.find(a => a.state === 'CONFIRMED' && a.idt === invoices[0].id &&
+    (a.accreditation_state === 'SETTLED' || invoices[0].status === 'Pagada'));
+  if (!settled || lastBalanceCheck === settled.attempt_id) return;
+  lastBalanceCheck = settled.attempt_id;
+  const snapshot = invoices;
+  const current = () => authenticated && snapshot === invoices && !runtime.billingRefreshing;
+  setTimeout(async () => {
+    if (!current()) return;
+    try {
+      const account = await request('balance-check');
+      if (!current()) return;
+      updateBalance(account);
+      paintBilling();
+    } catch { /* Keep the most recent balance returned by Phantom. */ }
+  }, 1200);
 }
 // Cover SIRO's last-minute query gap. Never create or reopen a checkout here.
 const paymentCheckDelays = [8, 12, 20, 25, 30, 45];
@@ -934,7 +1024,8 @@ async function refreshPayments({ targetAttemptId = null, automatic = false } = {
   if (automatic && wasReady && runtime.paymentSync === 'ready' && runtime.paymentFocus?.checking) {
     // Keep the open recovery instructions and keyboard focus when a poll changes nothing.
     const updated = runtime.paymentItems.find(item => item.attempt_id === targetAttemptId);
-    if (previous && updated && previous.state === updated.state && previous.can_resume === updated.can_resume) return;
+    if (previous && updated && previous.state === updated.state && previous.can_resume === updated.can_resume &&
+        JSON.stringify(previous.recoveryInvoice) === JSON.stringify(updated.recoveryInvoice)) return;
   }
   if (!automatic && runtime.billingView === 'movements') void loadPaymentHistory();
   paintBilling();
@@ -995,7 +1086,7 @@ async function boot() {
   const generation = ++dataGeneration;
   clearTimeout(retryTimer);
   resetCentralChatIdentity({ suspend: true });
-  app.innerHTML = `<main id="main" class="page"><p role="status">${runtime.returnAttempt ? 'Verificando tu pago… No vuelvas a pagar esta factura.' : 'Cargando Mi USITTEL.'}</p></main>`;
+  app.innerHTML = `<main id="main" class="page"><p role="status">${runtime.returnAttempt ? 'Verificando tu pago…' : 'Cargando Mi USITTEL.'}</p></main>`;
   try {
     const session = githubPagesDemo
       ? { mode: 'demo', backend: false, authenticated: false, payments_enabled: false, phantom_posting_enabled: false, payment_history_enabled: false }

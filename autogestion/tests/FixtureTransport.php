@@ -138,6 +138,12 @@ final class FixtureTransport implements Transport, TicketTransport {
         if(str_starts_with($scenario,'history-') || $scenario==='pagination') {
             $total=match($scenario) {'history-zero'=>0,'history-one'=>1,'history-short'=>7,'history-exact'=>10,default=>25};
             $rows=[];for($i=0;$i<$total;$i++) $rows[]=array_replace($row,['IDT'=>(string)(1000-$i)]);
+            if(in_array($scenario,['history-single','history-two'],true)) {
+                foreach($rows as $i=>$entry) {
+                    $rows[$i]['Total']='12500.75';
+                    if($i && !($scenario==='history-two' && $i===23)) $rows[$i]['Estado']='PAGADA';
+                }
+            }
             $offset=(int)$query['Offset'];$limit=(int)$query['Limit'];
             if($scenario==='history-repeat' && $offset>=10) $offset=0;
             if($scenario==='history-changed-detail' && $limit===1) $offset++;

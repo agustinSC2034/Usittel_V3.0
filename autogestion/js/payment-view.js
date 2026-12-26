@@ -35,9 +35,18 @@ export function paymentStatusBanner() {
     return '';
   }
   const focused = runtime.paymentItems.find(item => item.attempt_id === focus.attemptId);
-  const attempt = runtime.paymentItems.find(item => item.idt === focused?.idt && item.state === 'CONFIRMED') || focused;
+  const attempt = focused?.state === 'CONFIRMED' ? focused :
+    runtime.paymentItems.find(item => item.idt === focused?.idt && item.state === 'CONFIRMED') || focused;
   if (!attempt) return '';
-  if (invoices.some(item => item.id === attempt.idt && item.status === 'Pagada')) {
+  const settled = attempt.accreditation_state === 'SETTLED' ||
+    invoices.some(item => item.id === attempt.idt && item.status === 'Pagada') ||
+    attempt.recoveryInvoice?.status === 'Pagada';
+  if (focused?.state === 'CONFIRMED' && focus.fromReturn) {
+    const detail = settled ? 'Tu factura ya figura pagada en tu cuenta.'
+      : 'Puede tardar entre 1 y 2 días hábiles en reflejarse en tu cuenta.';
+    return `<div role="status">${operationAlert('success', 'Pago confirmado', `Recibimos tu pago de ${money(focused.amount)}. ${detail}`)}</div>`;
+  }
+  if (settled) {
     return operationAlert('success', 'Factura saldada', 'La factura ya figura pagada en tu cuenta. No necesitás volver a pagar.');
   }
   if (attempt.state === 'CANCELLED') return operationAlert('info', 'El intento anterior fue cancelado', 'Podés volver a intentar el pago desde esta factura.');
@@ -47,7 +56,7 @@ export function paymentStatusBanner() {
     const reference = shortReference(attempt.attempt_id);
     const detail = focus.checking ? 'Esta pantalla se actualiza sola. Si ya pagaste, no vuelvas a pagar.' :
       `Si ya pagaste, no vuelvas a pagar. Si necesitás ayuda, indicá a Soporte la referencia ${reference}.`;
-    const invoice = invoices.find(item => item.id === attempt.idt);
+    const invoice = invoices.find(item => item.id === attempt.idt) || attempt.recoveryInvoice;
     const subject = invoice?.period ? invoice.period + ' · ' : '';
     const unfinished = canReopenReturned(attempt)
       ? `<details class="payment-recovery"><summary>¿Saliste de SIRO sin pagar? ${e(subject)}Factura ${e(attempt.idt)}</summary>
@@ -58,7 +67,7 @@ export function paymentStatusBanner() {
   }
   if (canResumePayment(attempt)) return operationAlert('info', 'Podés retomar tu pago', `${pendingAccreditationNotice} Si no completaste el pago, podés continuar desde la factura.`);
   if (attempt.state !== 'CONFIRMED') return operationAlert('warning', 'Estamos verificando tu pago', 'Por favor, aguardá unos minutos mientras actualizamos el estado de tu cuenta. No vuelvas a pagar esta factura por ahora.');
-  if (attempt.accreditation_state === 'SETTLED') return operationAlert('success', 'Factura saldada', 'Tu factura ya figura pagada en el estado de cuenta.');
+  // A confirmed payment can precede the invoice update.
   if (attempt.accreditation_state !== 'WAITING') return operationAlert('success', 'Pago confirmado', 'No necesitás volver a pagar.');
   return `<div role="status">${operationAlert('success', 'Pago confirmado', `Recibimos tu pago de ${money(attempt.amount)}. Puede tardar entre 1 y 2 días hábiles en reflejarse en tu estado de cuenta. No necesitás volver a pagar.`)}</div>`;
 }

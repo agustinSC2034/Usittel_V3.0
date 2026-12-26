@@ -19,6 +19,7 @@ const activePaymentAttempt = item => runtime.mode === 'phantom' ? confirmedAttem
 export const paymentReady = () => runtime.paymentsEnabled && runtime.paymentSync === 'ready' &&
   !runtime.paymentError && !runtime.returnAttempt && !runtime.billingRefreshing;
 export const invoiceAlreadyPaid = attempt => !!attempt && (
+  attempt.recoveryInvoice?.status === 'Pagada' ||
   invoices.some(item => item.id === attempt.idt && item.status === 'Pagada') ||
   runtime.paymentItems.some(item => item.idt === attempt.idt && item.state === 'CONFIRMED')
 );
@@ -27,8 +28,8 @@ export function balanceCovers(amount) {
   return total > 0 && (debt == null || cents(debt) >= total);
 }
 export function attemptPayable(attempt) {
-  const item = invoices.find(i => i.id === attempt?.idt);
-  return !!attempt && balanceCovers(attempt.amount) && (!item || (item.status === 'Pendiente' && item.amount === attempt.amount));
+  const item = invoices.find(i => i.id === attempt?.idt) || attempt?.recoveryInvoice;
+  return !!attempt && balanceCovers(attempt.amount) && item?.id === attempt.idt && item.status === 'Pendiente' && item.amount === attempt.amount;
 }
 const isReturn = id => runtime.returnedIds.has(id) ||
   (runtime.paymentFocus?.fromReturn && runtime.paymentFocus.serviceId === String(runtime.selectedServiceId) &&
@@ -145,18 +146,21 @@ export function invoiceActions(item) {
   const showPayment = real ? invoiceVisibleStatus(item).label !== 'Pagada' && item.status === 'Pendiente' : item.status !== 'Pagada';
   return `<div class="invoice-actions">${action('Ver factura', 'invoice', item.id, 'file-text')}${download}${showPayment ? invoicePayButton(item) : ''}</div>`;
 }
-export function invoiceTable(items, full = false) {
+export function invoiceTable(items, full = false, afterFirst = '') {
   if (!items.length) return `<p class="muted">${runtime.warnings.includes('INVOICES_UNAVAILABLE') ? 'Facturas no disponibles en este momento.' : 'No hay facturas para mostrar.'}</p>`;
-  const rows = items.map(item => {
+  const rows = items.map((item, index) => {
     const visible = invoiceVisibleStatus(item);
-    const hint = full ? escapeHTML(visible.hint) : '';
+    const focused = runtime.paymentFocus;
+    const returning = focused?.fromReturn && runtime.paymentItems.some(a =>
+      a.attempt_id === focused.attemptId && a.idt === item.id && a.state === 'CONFIRMED');
+    const hint = full && !returning ? escapeHTML(visible.hint) : '';
     return `<div class="invoice-row" role="row">
       <span class="invoice-period" role="cell">${escapeHTML(item.period)}</span>
       <span class="invoice-amount" role="cell">${money(item.amount)}</span>
-      ${full ? `<span class="invoice-due" role="cell"><span class="mobile-only">Vence el </span>${escapeHTML(item.due)}</span>` : ''}
+      ${full ? `<span class="invoice-due" role="cell">${item.due ? `<span class="mobile-only">Vence el </span>${escapeHTML(item.due)}` : 'Vencimiento no informado'}</span>` : ''}
       <span class="invoice-status" role="cell">${status(visible.label)}${hint ? `<small>${hint}</small>` : ''}</span>
       ${full ? `<div class="invoice-action-cell" role="cell">${hint ? `<p class="invoice-mobile-hint">${hint}</p>` : ''}${invoiceActions(item)}</div>` : ''}
-    </div>`;
+    </div>${index === 0 ? afterFirst : ''}`;
   }).join('');
   return `<div class="invoice-table ${full ? 'invoice-table-full' : 'invoice-table-preview'}" role="table" aria-label="${full ? 'Facturas y comprobantes' : 'Últimas facturas'}"><div class="invoice-head" role="row"><span role="columnheader">Período</span><span role="columnheader">Importe</span>${full ? '<span role="columnheader">Vencimiento</span>' : ''}<span role="columnheader">Estado</span>${full ? '<span role="columnheader">Acciones</span>' : ''}</div>${rows}</div>`;
 }

@@ -33,10 +33,10 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
     assert.equal(r.data.error.code,'PAYMENT_START_BALANCE_UNAVAILABLE');
     assert.equal(r.data.checkout_url,undefined);
   });
-  for (const balance of ['normal','zero','credit']) {
+  for (const balance of ['zero','credit']) {
     scenario(balance);
     const blocked=await u.call('payment-create',{idt:'123'},displayed(2000025));
-    check('sin cobro superior al saldo: '+balance,()=>assert.equal(blocked.data.error.code,'PAYMENT_BALANCE'));
+    check('sin cobro cuando no hay deuda: '+balance,()=>assert.equal(blocked.data.error.code,'PAYMENT_BALANCE'));
   }
   fs.writeFileSync(path.join(dir,'payment-invoice-total'),'12500.75');
   scenario('normal');
@@ -48,12 +48,26 @@ module.exports=async({jar,scenario,check,login,assert,fs,path,dir,clearRate,conf
       assert.equal(fs.existsSync(path.join(dir,'siro-fixture-request.json')),false);
     });
   }
+  scenario('lower-balance');
+  const shownBalance=await u.call('balance-check');
+  const wrongTotal=await u.call('payment-create',{idt:'123'},displayed(1249849));
+  check('el saldo no sustituye el importe de factura',()=>{
+    assert.equal(shownBalance.data.debt,12498.49);
+    assert.equal(wrongTotal.data.error.code,'PAYMENT_INVOICE_CHANGED');
+    assert.equal(fs.existsSync(path.join(dir,'siro-fixture-request.json')),false);
+  });
   const [a,b]=await Promise.all([u.call('payment-create',{idt:'123'},displayed(1250075)),u.call('payment-create',{idt:'123'},displayed(1250075))]);
   check('dos requests devuelven un único intento y checkout oficial',()=>{
     assert.equal(a.status,200);assert.equal(a.data.attempt_id,b.data.attempt_id);assert.equal(a.data.state,'PENDING');
     assert.match(a.data.checkout_url,/^https:\/\/siropagos\.bancoroela\.com\.ar\/Home\/Pago\/[a-f0-9]{64}$/);
     assert.equal(a.data.phantom_payment_posted,false);assert.doesNotMatch(a.text,/fixture-password|fixture-token|nro_comprobante|reference|cpe/);
   });
+  check('deuda positiva menor por 2,26 permite pagar únicamente el total mostrado',()=>{
+    const sent=JSON.parse(fs.readFileSync(path.join(dir,'siro-fixture-request.json'),'utf8'));
+    assert.equal(sent.Importe,12500.75);
+    assert.equal(a.data.amount,12500.75);
+  });
+  scenario('normal');
   const ret=await fetch(physical('payment-return?result=ok&attempt='+a.data.attempt_id+'&IdResultado=forged&IdReferenciaOperacion=forged'),{redirect:'manual'});
   check('retorno descarta query y conserva solo attempt_id',()=>{assert.equal(ret.status,303);assert.equal(ret.headers.get('location'),'/autogestion/#/facturas?attempt='+a.data.attempt_id);});
   const errorRet=await fetch(physical('payment-return?result=error&attempt='+a.data.attempt_id+'&Estado=RECHAZADA&Importe=1&IDA=5'),{redirect:'manual'});

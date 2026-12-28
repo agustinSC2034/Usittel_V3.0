@@ -225,13 +225,14 @@ test('Inicio solo ofrece pagar la única factura por la deuda exacta y sin confl
   assert.doesNotMatch(home(), checkout);
 });
 
-test('saldo a favor o deuda parcial no invitan a pagar el total', () => {
+test('Inicio no ofrece pago directo si la deuda es diferente del total', () => {
   for (const debt of [0, 100]) {
     applyOverview({customer:{},invoices:{items:[invoice],endReached:true,nextOffset:null},
       account:{debt,credit:debt ? 0 : 150.50},warnings:debt ? [] : ['ACCOUNT_RECONCILIATION']});
-    assert.doesNotMatch(home()+billing(), /billing-note|data-action="pay"|saldo es cero/);
+    assert.doesNotMatch(home(), /billing-note|data-action="pay"|saldo es cero/);
+    if (!debt) assert.doesNotMatch(billing(),checkout);
     assert.match(home(), debt ? /100,00 pendientes/ : /150,50 a favor/);
-    assert.match(billing(), debt ? /Tu deuda es menor/ : /No tenés deuda/);
+    assert.match(billing(), debt ? /supera tu deuda/ : /No tenés deuda/);
   }
 });
 
@@ -251,8 +252,25 @@ test('confirmado reciente queda visible antes de paginar recibos anteriores', ()
   assert.doesNotMatch(html,/Comprobante 10/);
 });
 
-test('saldo cero o insuficiente no ofrece crear, retomar ni recuperar el enlace', () => {
-  for (const debt of [0, 2199.99]) {
+test('saldo menor: factura completa, sin duplicar intentos ni ofrecer pagos confirmados', () => {
+  const item = {...invoice, amount:34999};
+  applyOverview({customer:{},invoices:{items:[item],endReached:true,nextOffset:null},account:{debt:34996.74,credit:0},warnings:[]});
+  assert.match(billing(),/supera tu deuda en .2,26/);
+  assert.match(invoicePayButton(item),/data-cents="3499900"/);
+  assert.match(invoicePayButton(item),/Pagar .34\.999,00/);
+  const pending = {...attempt,amount:item.amount,state:'PENDING',can_resume:true};
+  runtime.paymentItems = [pending];
+  assert.match(billing(),/data-action="payment-resume"/);
+  assert.doesNotMatch(billing(),/data-action="pay"/);
+  runtime.paymentFocus = {serviceId:'1',attemptId:attempt.attempt_id,fromReturn:true};
+  assert.equal(canReopenReturned(pending),true);
+  assert.match(paymentStatusBanner(),/Retomar pago de .34\.999,00/);
+  runtime.paymentItems = [{...pending,state:'CONFIRMED',can_resume:false}];
+  assert.doesNotMatch(billing(),checkout);
+});
+
+test('saldo cero no ofrece crear, retomar ni recuperar el enlace', () => {
+  for (const debt of [0]) {
     applyOverview({customer:{},invoices:{items:[invoice],endReached:true,nextOffset:null},account:{debt,credit:0},warnings:[]});
     runtime.paymentItems = [];
     assert.doesNotMatch(billing(),checkout);

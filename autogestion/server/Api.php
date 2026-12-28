@@ -295,7 +295,9 @@ function api(array $c,string $dir,Phantom $ph,string $route,?InvoiceDocumentSour
                     diagnostic($e);
                     throw new Failure('PAYMENT_START_BALANCE_UNAVAILABLE',503);
                 }
-                if($debt<=0 || paymentCents($debt)<paymentCents($row['Total']??null)) {
+                // Balance is account-wide, not the amount attributable to this invoice.
+                // SIRO settles the full invoice. Never substitute Balance for Total.
+                if($debt<=0 || paymentCents($debt)<=0) {
                     throw new Failure('PAYMENT_BALANCE',409);
                 }
             }
@@ -398,7 +400,7 @@ function fail(\Throwable $e): never {
         'PAYMENT_NOT_UNPAID'=>'Esta factura no está pendiente de pago.',
         'PAYMENT_INVOICE_CHANGED'=>'La factura cambió. No se inició un nuevo pago.',
         'PAYMENT_REFRESH_REQUIRED'=>'Actualizá la página para pagar.',
-        'PAYMENT_BALANCE'=>'El saldo es menor que el importe de la factura. Revisá Movimientos y consultá a Soporte antes de pagar.',
+        'PAYMENT_BALANCE'=>'No tenés deuda. No hace falta pagar esta factura.',
         'PAYMENT_RATE_LIMIT'=>'Alcanzaste el límite de intentos. Revisá Movimientos y esperá 15 minutos.',
         'SIRO_DISABLED','SIRO_CONFIGURATION'=>'El portal de pagos no está disponible. Contactá a Soporte.',
         'PAYMENT_CPE','PAYMENT_AMOUNT'=>'Necesitamos revisar los datos de la factura. Contactá a Soporte con el período y el importe.',

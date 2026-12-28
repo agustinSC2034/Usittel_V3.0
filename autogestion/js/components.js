@@ -23,13 +23,16 @@ export const invoiceAlreadyPaid = attempt => !!attempt && (
   invoices.some(item => item.id === attempt.idt && item.status === 'Pagada') ||
   runtime.paymentItems.some(item => item.idt === attempt.idt && item.state === 'CONFIRMED')
 );
-export function balanceCovers(amount) {
-  const total = cents(amount);
-  return total > 0 && (debt == null || cents(debt) >= total);
+function payableBalance(amount) {
+  return cents(amount) > 0 && (debt == null || cents(debt) > 0);
+}
+export function invoiceExcess(amount) {
+  const balance = cents(debt);
+  return balance > 0 && cents(amount) > balance ? (cents(amount) - balance) / 100 : 0;
 }
 export function attemptPayable(attempt) {
   const item = invoices.find(i => i.id === attempt?.idt) || attempt?.recoveryInvoice;
-  return !!attempt && balanceCovers(attempt.amount) && item?.id === attempt.idt && item.status === 'Pendiente' && item.amount === attempt.amount;
+  return !!attempt && payableBalance(attempt.amount) && item?.id === attempt.idt && item.status === 'Pendiente' && item.amount === attempt.amount;
 }
 const isReturn = id => runtime.returnedIds.has(id) ||
   (runtime.paymentFocus?.fromReturn && runtime.paymentFocus.serviceId === String(runtime.selectedServiceId) &&
@@ -53,7 +56,7 @@ export function invoiceVisibleStatus(item) {
   if (!attempt && item.status === 'Pendiente' && Number.isFinite(debt) && debt < item.amount) {
     return { label: item.status, hint: debt === 0
       ? 'No tenés deuda. No hace falta pagar esta factura.'
-      : 'Tu deuda es menor al total de esta factura. Para pagar solo el saldo, consultá con Soporte.' };
+      : 'Esta factura supera tu deuda en ' + money(invoiceExcess(item.amount)) + '. Se paga el total de la factura.' };
   }
   if (item.status === 'Pagada' || !attempt) return { label: item.status, hint: '' };
   if (attempt.accreditation_state === 'SETTLED') return { label: 'Pagada', hint: '' };
@@ -95,13 +98,11 @@ export function invoicePaymentAction(item) {
     if (runtime.paymentSync === 'loading' || runtime.billingRefreshing) return { label: 'Consultando pagos…', busy: true };
     return { label: 'Consultar estado', action: 'billing-refresh' };
   }
-  if (!balanceCovers(item.amount)) {
+  if (!payableBalance(item.amount)) {
     if (active && ['CREATING','PENDING','UNCONFIRMED'].includes(active.state)) {
       return { label: 'Consultar estado', action: 'payment-check', attempt: active.attempt_id };
     }
-    if (Number.isFinite(debt) && debt < item.amount) {
-      return debt > 0 ? { label: 'Consultar con Soporte', action: 'chat' } : {};
-    }
+    if (debt === 0) return {};
     return { label: 'Consultar estado', action: 'billing-refresh' };
   }
   if (!active) return { label: 'Pagar', action: 'pay' };
@@ -126,7 +127,8 @@ export function invoicePayButton(item, attrs = '') {
     attempt ? 'data-attempt="' + escapeHTML(attempt) + '"' : '',
     attrs, action ? '' : 'disabled', busy ? 'aria-busy="true"' : '',
   ].filter(Boolean);
-  return button(label, action, {
+  const fullAmount = ['pay','payment-resume'].includes(action) && invoiceExcess(item.amount);
+  return button(fullAmount ? label + ' ' + money(item.amount) : label, action, {
     secondary: ['billing-refresh', 'payment-check', 'chat'].includes(action),
     iconName: ['pay', 'payment-resume'].includes(action) ? 'external-link' : '',
     attrs: controls.join(' '),

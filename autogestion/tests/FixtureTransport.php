@@ -115,7 +115,7 @@ final class FixtureTransport implements Transport, TicketTransport {
         if($action==='Phantom_Mi_Estado_Cuenta') {
             if($scenario==='account-failure') throw new Failure('PHANTOM_ACCOUNT_TEST');
             if($scenario==='balance-error') return ['code'=>500,'message'=>'Private balance failure'];
-            return ['Balance'=>match($scenario) {'missing'=>null,'credit'=>'-150.50','zero'=>'0.00','lab-debt'=>'121','invalid-balance'=>'$ 12.500,75',default=>'12500.75'},
+            return ['Balance'=>match($scenario) {'missing'=>null,'credit'=>'-150.50','zero'=>'0.00','lab-debt'=>'121','lower-balance'=>'12498.49','invalid-balance'=>'$ 12.500,75',default=>'12500.75'},
                 'breakdown'=>['charges'=>[['kind'=>'fixture','amount'=>'1.00']]]];
         }
         if($scenario==='invoice-failure') throw new Failure('PHANTOM_INVOICE_TEST');

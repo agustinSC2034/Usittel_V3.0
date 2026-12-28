@@ -1,5 +1,5 @@
 import { cents, invoices, runtime, money, shortReference, localDateTime } from './data.js';
-import { escapeHTML as e, button, icon, operationAlert, invoiceExcess, canResumePayment, invoiceAlreadyPaid, paymentReady, attemptPayable } from './components.js';
+import { escapeHTML as e, button, icon, operationAlert, canResumePayment, invoiceAlreadyPaid, paymentReady, attemptPayable } from './components.js';
 
 const MOVEMENTS_PER_PAGE = 10;
 
@@ -55,12 +55,10 @@ export function paymentStatusBanner() {
     const reference = shortReference(attempt.attempt_id);
     const detail = focus.checking ? 'Esta pantalla se actualiza sola. Si ya pagaste, no vuelvas a pagar.' :
       `Si ya pagaste, no vuelvas a pagar. Si necesitás ayuda, indicá a Soporte la referencia ${reference}.`;
-    const invoice = invoices.find(item => item.id === attempt.idt) || attempt.recoveryInvoice;
-    const subject = invoice?.period ? invoice.period + ' · ' : '';
     const unfinished = canReopenReturned(attempt)
-      ? `<details class="payment-recovery"><summary>¿Saliste de SIRO sin pagar? ${e(subject)}Factura ${e(attempt.idt)}</summary>
+      ? `<details class="payment-recovery"><summary>Opciones de pago</summary>
           <p>Continuá solo si no enviaste el pago. Si tenés dudas, consultá tus movimientos.</p>
-          ${button(invoiceExcess(attempt.amount) ? 'Retomar pago de ' + money(attempt.amount) : 'Volver a SIRO', 'payment-resume', { secondary: true, attrs: `data-attempt="${e(attempt.attempt_id)}" data-recovery="true" data-cents="${cents(attempt.amount)}"` })}
+          ${button('Volver a SIRO', 'payment-resume', { secondary: true, attrs: `data-attempt="${e(attempt.attempt_id)}" data-recovery="true" data-cents="${cents(attempt.amount)}"` })}
         </details>` : '';
     return `<div role="status">${operationAlert('info', title, detail)}</div>${unfinished}`;
   }

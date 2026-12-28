@@ -232,7 +232,7 @@ test('Inicio no ofrece pago directo si la deuda es diferente del total', () => {
     assert.doesNotMatch(home(), /billing-note|data-action="pay"|saldo es cero/);
     if (!debt) assert.doesNotMatch(billing(),checkout);
     assert.match(home(), debt ? /100,00 pendientes/ : /150,50 a favor/);
-    assert.match(billing(), debt ? /supera tu deuda/ : /No tenés deuda/);
+    if (!debt) assert.match(billing(), /No tenés deuda/);
   }
 });
 
@@ -255,16 +255,17 @@ test('confirmado reciente queda visible antes de paginar recibos anteriores', ()
 test('saldo menor: factura completa, sin duplicar intentos ni ofrecer pagos confirmados', () => {
   const item = {...invoice, amount:34999};
   applyOverview({customer:{},invoices:{items:[item],endReached:true,nextOffset:null},account:{debt:34996.74,credit:0},warnings:[]});
-  assert.match(billing(),/supera tu deuda en .2,26/);
+  assert.match(billing(), /class="invoice-status" role="cell"><span class="status status-pending">Pendiente<\/span><\/span>/);
+  assert.doesNotMatch(billing(), /supera tu deuda|Se paga el total/);
   assert.match(invoicePayButton(item),/data-cents="3499900"/);
-  assert.match(invoicePayButton(item),/Pagar .34\.999,00/);
+  assert.match(invoicePayButton(item), /Pagar<\/button>$/);
   const pending = {...attempt,amount:item.amount,state:'PENDING',can_resume:true};
   runtime.paymentItems = [pending];
   assert.match(billing(),/data-action="payment-resume"/);
   assert.doesNotMatch(billing(),/data-action="pay"/);
   runtime.paymentFocus = {serviceId:'1',attemptId:attempt.attempt_id,fromReturn:true};
   assert.equal(canReopenReturned(pending),true);
-  assert.match(paymentStatusBanner(),/Retomar pago de .34\.999,00/);
+  assert.match(paymentStatusBanner(), /Volver a SIRO/);
   runtime.paymentItems = [{...pending,state:'CONFIRMED',can_resume:false}];
   assert.doesNotMatch(billing(),checkout);
 });

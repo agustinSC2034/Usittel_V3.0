@@ -26,10 +26,6 @@ export const invoiceAlreadyPaid = attempt => !!attempt && (
 function payableBalance(amount) {
   return cents(amount) > 0 && (debt == null || cents(debt) > 0);
 }
-export function invoiceExcess(amount) {
-  const balance = cents(debt);
-  return balance > 0 && cents(amount) > balance ? (cents(amount) - balance) / 100 : 0;
-}
 export function attemptPayable(attempt) {
   const item = invoices.find(i => i.id === attempt?.idt) || attempt?.recoveryInvoice;
   return !!attempt && payableBalance(attempt.amount) && item?.id === attempt.idt && item.status === 'Pendiente' && item.amount === attempt.amount;
@@ -53,10 +49,8 @@ export function invoiceVisibleStatus(item) {
   if (!attempt && item.status === 'Pendiente' && (runtime.returnAttempt || runtime.paymentError)) {
     return { label: item.status, hint: 'Si ya pagaste, verificá el estado antes de volver a pagar.' };
   }
-  if (!attempt && item.status === 'Pendiente' && Number.isFinite(debt) && debt < item.amount) {
-    return { label: item.status, hint: debt === 0
-      ? 'No tenés deuda. No hace falta pagar esta factura.'
-      : 'Esta factura supera tu deuda en ' + money(invoiceExcess(item.amount)) + '. Se paga el total de la factura.' };
+  if (!attempt && item.status === 'Pendiente' && debt === 0 && item.amount > 0) {
+    return { label: item.status, hint: 'No tenés deuda. No hace falta pagar esta factura.' };
   }
   if (item.status === 'Pagada' || !attempt) return { label: item.status, hint: '' };
   if (attempt.accreditation_state === 'SETTLED') return { label: 'Pagada', hint: '' };
@@ -127,8 +121,7 @@ export function invoicePayButton(item, attrs = '') {
     attempt ? 'data-attempt="' + escapeHTML(attempt) + '"' : '',
     attrs, action ? '' : 'disabled', busy ? 'aria-busy="true"' : '',
   ].filter(Boolean);
-  const fullAmount = ['pay','payment-resume'].includes(action) && invoiceExcess(item.amount);
-  return button(fullAmount ? label + ' ' + money(item.amount) : label, action, {
+  return button(label, action, {
     secondary: ['billing-refresh', 'payment-check', 'chat'].includes(action),
     iconName: ['pay', 'payment-resume'].includes(action) ? 'external-link' : '',
     attrs: controls.join(' '),

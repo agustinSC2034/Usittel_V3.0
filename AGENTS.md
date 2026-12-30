@@ -1,0 +1,16 @@
+# USITTEL — instrucciones para colaboradores y agentes
+
+## Publicación de producción (configuración del 30/12/2026)
+
+- Repositorio `agustinSC2034/Usittel_V3.0`, rama `main`. Los cambios incorporados a esta rama pueden publicarse automáticamente. Si no se autoriza producción, trabajar en una rama/PR sin fusionar.
+- El servidor cPanel de USITTEL tiene dos cron jobs diarios independientes:
+  - 03:27 hora argentina: web pública https://usittel.com.ar/ (document root `public_html`).
+  - 03:37 hora argentina: portal https://mi.usittel.com.ar/ (document root `public_html/autogestion`).
+- Ambos leen GitHub desde una caché separada fuera del webroot. No usar, actualizar ni cambiar de rama los clones de los pilotos SIRO para publicar estos sitios. No modificar la tarea SIRO de cada cinco minutos ni el proyecto independiente de Gestión.
+- El script servidor se encuentra en `~/.deploy-automation/usittel/deploy.sh`. Modos: `web verify`, `portal verify` (solo lectura de producción) y `web publish`, `portal publish` (solo si su indicador `enabled-web` o `enabled-portal` existe). No realizar una operación de producción manual sin autorización.
+- Verificar los marcadores públicos de la última revisión procesada: https://usittel.com.ar/usittel-deploy-version.txt y https://mi.usittel.com.ar/usittel-deploy-version.txt. Un SHA nuevo solo aparece después de verificar la transferencia y HTTPS. No es garantía de igualdad byte a byte de archivos locales deliberadamente preservados.
+- La lista permitida de archivos se basa en los recursos web y de autogestión de `.cpanel.yml`; excluye absolutamente todos los dotfiles, especialmente `public_html/.htaccess` y `public_html/autogestion/.htaccess`, y también `php.ini`, configuración privada, datos, credenciales, proyectos relacionados y el panel privado SIRO. No intentar desplegar cambios a esos archivos por este mecanismo. Si se añaden nuevas familias de archivos PHP o dependencias fuera del alcance, pedir revisión del script.
+- Comprobación de sintaxis PHP si cambia un archivo PHP, copia por archivo, reversión de escrituras si falla y comprobación de HTTPS. No elimina archivos que desaparezcan del repositorio. Detecta divergencias manuales de un archivo que cambia en GitHub y se detiene para revisión; preserva diferencias de archivos que no han cambiado en GitHub desde la línea base.
+- El 30/12/2026 se validaron 166 archivos de web y 618 del portal. Se preservaron deliberadamente las variantes de producción de `includes/public/header.html` y `includes/public/footer.html`; tres diferencias de finales de línea en autogestión se normalizaron. Los dos .htaccess se comprobaron sin alteraciones. No reconciliar dichas plantillas sin revisar el diff y obtener autorización.
+- Ejecutar las pruebas relevantes antes de fusionar: `npm run check:public-shell`, `npm run test:atencion`, `npm run test:coverage`, `npm run test:mi-usittel` y los builds correspondientes según el cambio. Node no está disponible en este cPanel; ejecutar los tests de aplicación en el entorno de desarrollo/CI antes de publicar.
+- Si hay un error, revisar con autorización los logs privados del cron (`web-cron.log`, `portal-cron.log` en el directorio de despliegue) y el estado del marcador. No leer o imprimir secretos, ni modificar `.htaccess`, configuración SIRO, datos de clientes, correo o DNS sin autorización específica.
